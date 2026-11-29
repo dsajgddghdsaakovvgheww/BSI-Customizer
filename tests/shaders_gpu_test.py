@@ -143,7 +143,7 @@ def main():
         result.append(tuple(is_enabled(e) for e in [0x0BE2, 0x0B71, 0x0B90, 0x0B44, 0x0C11, 0x0BD0]))
         return result
 
-    CONTROLS = 11  # the ten original effects plus frame Smoothness (index 10)
+    CONTROLS = 14  # the ten original effects plus the four potato passes (10-13)
 
     with tempfile.TemporaryDirectory(prefix="bsi-shader-gpu-") as temp:
         library = Path(temp) / "pipeline.so"
