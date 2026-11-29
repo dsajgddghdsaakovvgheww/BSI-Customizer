@@ -127,22 +127,11 @@ Img potato(const Img&src,float coarse,float crush,float dither,float grain,bool 
     }
     return out;
 }
-// A flat block means: every pixel inside it is identical. Blur cannot do that.
-double flat_block_fraction(const Img&src,const Img&out,int block){
-    int flat=0,total=0;
-    for(int by=0;by+block<=H;by+=block)for(int bx=0;bx+block<=W;bx+=block){
-        bool same=true;
-        const float*first=&out.p[((by+block/2)*W+bx+block/2)*3];
-        for(int y=by;y<by+block&&same;++y)for(int x=bx;x<bx+block&&same;++x){
-            const float*at=&out.p[(y*W+x)*3];
-            for(int k=0;k<3;++k) if(std::abs(at[k]-first[k])>1e-6f){same=false;break;}
-        }
-        if(same)++flat; ++total;
-    }
-    (void)src; return total?double(flat)/total:0.;
-}
 // Fraction of tiles that are perfectly uniform. This is the property a blur cannot
-// have: averaging neighbours always leaves a gradient inside the tile.
+// have: averaging neighbours always leaves a gradient inside the tile. (A duplicate
+// of this function used to exist under a second spelling; the CI build is
+// -Wall -Wextra -Werror and its `if(same)++flat; ++total;` line tripped
+// -Wmisleading-indentation, which is how the dead copy was found.)
 double flatBlockFraction(const Img &i, int block) {
     int flat = 0, total = 0;
     for (int by = 0; by + block <= H; by += block) for (int bx = 0; bx + block <= W; bx += block) {
@@ -152,7 +141,8 @@ double flatBlockFraction(const Img &i, int block) {
             const float *at = &i.p[(y * W + x) * 3];
             for (int k = 0; k < 3; ++k) if (std::abs(at[k] - first[k]) > 1e-6f) { same = false; break; }
         }
-        if (same) ++flat; ++total;
+        if (same) ++flat;
+        ++total;
     }
     return total ? double(flat) / total : 0.;
 }
