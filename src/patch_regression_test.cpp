@@ -3659,7 +3659,7 @@ int runPatchRegressionTests()
             // overlay and a recovery hash recorded by that earlier generator.
             // Do not weaken production ownership checks to make migration work.
             QString legacyWindow = linkedResourceText(read(path), QStringLiteral("UiSettingsWindow.qml"));
-            legacyWindow.replace(QStringLiteral("//BSI v21"), QStringLiteral("//BSI v20"));
+            legacyWindow.replace(QStringLiteral("//BSI v22"), QStringLiteral("//BSI v20"));
             QString legacyAbout = linkedResourceText(read(path), QStringLiteral("PlrAboutSetting.qml"));
             const int materialBegin = legacyAbout.indexOf(QLatin1String("Component{id:g;Gradient{"));
             const int materialEnd = legacyAbout.lastIndexOf(QLatin1String("\n}\n"));
