@@ -215,15 +215,19 @@ def main():
                     return flat / total if total else 0.
 
                 pattern(detailed=True)
-                native = pixels()
-                native_palette = palette(native)
+                # NOT `native`: that name is the EGL loader defined at the top of main()
+                # and used for cleanup after the loops. Rebinding it to the frame bytes
+                # made the final eglDestroySurface call fail with
+                # "'bytes' object is not callable".
+                native_frame = pixels()
+                native_palette = palette(native_frame)
                 detail = []
                 for percent in (0, 25, 50, 75, 100):
                     values = [0] * CONTROLS
                     values[10] = percent
                     render(values)
                     detail.append(energy_of(pixels()))
-                assert detail[0] == energy_of(native), "0% Coarseness must be the native frame"
+                assert detail[0] == energy_of(native_frame), "0% Coarseness must be the native frame"
                 # Flat blocks, on the production GL pipeline, at every step.
                 for percent in (25, 50, 75, 100):
                     values = [0] * CONTROLS
@@ -254,7 +258,7 @@ def main():
                             "full Colour crush must snap every channel to a 2-bit level")
                 assert palette(crushed) <= native_palette, \
                     "Colour crush must never add colours"
-                assert all(crushed[i] == native[i] for i in range(3, len(crushed), 4)), \
+                assert all(crushed[i] == native_frame[i] for i in range(3, len(crushed), 4)), \
                     "the potato passes must preserve source alpha"
                 mo_detail["smoothness"] = detail
         flat()
