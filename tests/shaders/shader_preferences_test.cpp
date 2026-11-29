@@ -287,10 +287,11 @@ int main(int argc,char **argv){
         applied(f.preferences,values);
         auto released=json(f.path);released[QStringLiteral("schema")]=QStringLiteral("bsi.shaders.v5");
         auto releasedValues=released.value(QStringLiteral("values")).toObject();
-        // QJsonObject::remove returns void on Qt 5 and bool on Qt 6: assert
-        // presence first, so this suite is buildable against both SDKs.
+        // A v5 file carries exactly eleven controls: the ten effects plus the single
+        // "smoothness" lever. It is NOT a v6 file with four keys removed.
         require(releasedValues.contains(QStringLiteral("coarseness")),QStringLiteral("the v6 writer must have persisted Coarseness"));
         for(const char *key:{"coarseness","colordepth","dither","grain"})releasedValues.remove(QString::fromLatin1(key));
+        releasedValues.insert(QStringLiteral("smoothness"),0);
         released[QStringLiteral("values")]=releasedValues;const auto releasedBytes=encoded(released);write(f.path,releasedBytes);
         ShaderPreferences old;old.load(f.path);
         require(old.error().isEmpty()&&old.parameters().enabled&&old.parameters().values[1]==27
@@ -299,6 +300,16 @@ int main(int argc,char **argv){
         applied(old,old.values());require(json(f.path).value(QStringLiteral("schema")).toString()==QLatin1String("bsi.shaders.v6")
                 &&json(f.path).value(QStringLiteral("values")).toObject().value(QStringLiteral("coarseness")).toInt()==0&&f.backend.writes==0,
                 QStringLiteral("v5 gains only the neutral potato keys on explicit Save, with no Display write"));
+        // The saved blur value is carried onto Coarseness, not dropped: a v5 file with
+        // smoothness=50 must reopen with Coarseness=50 (and the other passes neutral).
+        auto carried=releasedValues;carried.insert(QStringLiteral("smoothness"),50);
+        auto carriedFile=json(f.path);carriedFile[QStringLiteral("schema")]=QStringLiteral("bsi.shaders.v5");
+        carriedFile[QStringLiteral("values")]=carried;write(f.path,encoded(carriedFile));
+        ShaderPreferences remapped;remapped.load(f.path);
+        require(remapped.error().isEmpty()&&remapped.parameters().values[10]==50
+                &&remapped.parameters().values[11]==0&&remapped.parameters().values[12]==0
+                &&remapped.parameters().values[13]==0,
+                QStringLiteral("A v5 Smoothness value survives as Coarseness instead of silently becoming zero"));
         // A v5 file carrying a v6 key is a corrupted/anachronistic file: refuse it.
         auto broken=releasedValues;broken[QStringLiteral("coarseness")]=50;
         auto tampered=json(f.path);tampered[QStringLiteral("schema")]=QStringLiteral("bsi.shaders.v5");
