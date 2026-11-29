@@ -2209,6 +2209,7 @@ int runSelfTest()
         qputenv("BSIC_DISCORD_REDIRECT_PORT", QByteArrayLiteral("43713"));
 #endif // BSI_ENFORCE_EMBEDDED_AUTH
 
+#ifndef BSI_NO_SIGNIN // standalone builds have no sign-in gate to test
         // ---- gate authority: Backend refuses while the gate is closed ----
         {
             SettingsManager gateSettings;
@@ -2260,6 +2261,8 @@ int runSelfTest()
             gate.signOut();
             check(!gate.hasSavedSession(), "sign-out removes the saved identity and credential");
         }
+
+#endif // BSI_NO_SIGNIN
 
 #ifndef BSI_ENFORCE_EMBEDDED_AUTH
         if (oldClient.isNull())
