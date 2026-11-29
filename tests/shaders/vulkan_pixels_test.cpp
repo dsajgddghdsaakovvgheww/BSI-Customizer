@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <set>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -152,29 +153,54 @@ int main(){
         auto i=(y*width+x)*4;pattern[i]=static_cast<unsigned char>(std::lround(v*255));pattern[i+1]=static_cast<unsigned char>(std::lround(v*.8f*255));pattern[i+2]=static_cast<unsigned char>(std::lround(v*.6f*255));pattern[i+3]=173;
     }
     for(std::size_t control=6;control<controls.size();++control){p=Parameters{};p.enabled=true;p.values[control]=85;require(run(pattern,p)!=pattern,"every spatial Vulkan effect must change actual image pixels");}
-    // The Vulkan push constant carries the same eleven weights; Smoothness must
-    // therefore be a real, monotonic frame-detail reduction there as well.
+    // The push constant now carries FOURTEEN weights, and the screen-space lever is
+    // no longer a blur: Coarseness must build FLAT blocks (a blur cannot), and the
+    // colour-crush pass must reduce the palette. The old assertion here required
+    // detail to fall monotonically, which is the signature of a gaussian — it was
+    // enforcing the exact bug the user reported ("it just made the screen blur").
     std::vector<unsigned char> textured(size);
     for(std::uint32_t y=0;y<height;++y)for(std::uint32_t x=0;x<width;++x){
         const auto i=(y*width+x)*4;const bool cell=(((x/4)+(y/4))&1)!=0;const auto v=cell?230.f:26.f;
         textured[i]=static_cast<unsigned char>(v);textured[i+1]=static_cast<unsigned char>(v*.8f);textured[i+2]=static_cast<unsigned char>(v*.6f);textured[i+3]=173;
     }
-    const auto detail=[&](const std::vector<unsigned char> &frame){
-        long long total=0;for(std::uint32_t y=1;y<height;++y)for(std::uint32_t x=1;x<width;++x)for(int c=0;c<3;++c){
-            const auto at=std::size_t(y*width+x)*4+c;
-            total+=std::llabs(int(frame[at])-int(frame[at-4]))
-                  +std::llabs(int(frame[at])-int(frame[at-std::size_t(width)*4]));
-        }return total;
+    // Distinct colours and block flatness are the two things a blur cannot fake.
+    const auto colours=[&](const std::vector<unsigned char> &frame){
+        std::set<std::uint32_t> seen;
+        for(std::size_t i=0;i+2<frame.size();i+=4)
+            seen.insert(std::uint32_t(frame[i])<<16|std::uint32_t(frame[i+1])<<8|frame[i+2]);
+        return seen.size();
     };
-    p=Parameters{};p.enabled=true;require(run(textured,p)==textured,"Vulkan zero Smoothness must be byte-exact native");
-    long long previous=detail(textured);
+    const auto flatBlocks=[&](const std::vector<unsigned char> &frame,std::uint32_t edge){
+        std::size_t flat=0,total=0;
+        for(std::uint32_t by=0;by+edge<=height;by+=edge)for(std::uint32_t bx=0;bx+edge<=width;bx+=edge){
+            const auto at=[](std::uint32_t x,std::uint32_t y){return std::size_t(y)*width*4+std::size_t(x)*4;};
+            const auto base=at(bx+edge/2,by+edge/2);bool same=true;
+            for(std::uint32_t y=by;y<by+edge&&same;++y)for(std::uint32_t x=bx;x<bx+edge&&same;++x){
+                const auto o=at(x,y);
+                for(int c=0;c<3;++c)if(frame[o+c]!=frame[base+c]){same=false;break;}
+            }
+            if(same)++flat;++total;
+        }
+        return total?flat*100/total:std::size_t(0);
+    };
+    p=Parameters{};p.enabled=true;require(run(textured,p)==textured,"Vulkan all-zero must be byte-exact native");
+    const auto nativeColours=colours(textured);
+    // Coarseness alone: bigger and bigger FLAT blocks, and never more detail.
+    std::size_t previousFlat=0;
     for(int percent:{25,50,75,100}){
         p=Parameters{};p.enabled=true;p.values[10]=percent;const auto after=run(textured,p);
-        const auto now=detail(after);require(now<previous,"Vulkan Smoothness must reduce visible frame detail monotonically");
-        for(std::size_t i=3;i<after.size();i+=4)require(after[i]==173,"Vulkan Smoothness must not touch source alpha");
-        previous=now;
+        const auto edge=std::uint32_t(1+int(std::lround(double(percent)*double(percent)*23.0/10000.0)));
+        const auto flat=flatBlocks(after,edge);
+        require(flat>=previousFlat,"Vulkan Coarseness must produce flat blocks, not a gradient");
+        require(flat>90,"Vulkan Coarseness left a gradient inside the block: that is a blur");
+        for(std::size_t i=3;i<after.size();i+=4)require(after[i]==173,"Vulkan potato passes must not touch source alpha");
+        previousFlat=flat;
     }
-    require(previous<detail(textured)*62/100,"Vulkan 100% Smoothness must be a visible change");
+    // Colour crush alone: the palette must collapse.
+    p=Parameters{};p.enabled=true;p.values[11]=100;const auto crushed=run(textured,p);
+    require(colours(crushed)<nativeColours,"Vulkan Colour crush must reduce the palette");
+    require(colours(crushed)<=12,"Vulkan full Colour crush must band visibly");
+    for(std::size_t i=3;i<crushed.size();i+=4)require(crushed[i]==173,"colour crush must not touch source alpha");
     VkSemaphore done=VK_NULL_HANDLE;p.values[0]=101;require(!pipeline.process(queue,0,{},p,&done,&error)&&!done,"out-of-range values cannot submit");
     p.values[0]=20;require(!pipeline.process(queue,5,{},p,&done,&error)&&!done,"unknown image index cannot submit");
     pipeline.release();require(pipeline.initialize(target,&error),error);p=Parameters{};p.enabled=true;p.values[2]=40;require(run(flat,p)!=flat,"resource recreation must still change pixels");pipeline.release();
@@ -183,6 +209,6 @@ int main(){
     if(messenger)instanceProc<PFN_vkDestroyDebugUtilsMessengerEXT>(get,instance,"vkDestroyDebugUtilsMessengerEXT")(instance,messenger,nullptr);
     destroyInstance(instance,nullptr);require(validationErrors.load()==0,"Khronos validation reported API/synchronization/resource-lifetime errors");
     if(validate)std::cout<<"PASS: required Khronos validation layer reports zero Vulkan errors, including device resource destruction\n";
-    std::cout<<"PASS: native Vulkan production pipeline renders all 11 controls (ten effects plus frame Smoothness) to real image pixels; neutral byte identity, reference math, alpha, semaphore handoff/reuse, parameter bounds, invalid image rejection and resource recreation\n";
+    std::cout<<"PASS: native Vulkan production pipeline renders all 14 controls (ten effects plus the four potato passes) to real image pixels; neutral byte identity, reference math, alpha, semaphore handoff/reuse, parameter bounds, invalid image rejection and resource recreation\n";
     std::cout<<"LIMIT: offscreen API test only; Win32 surface/presentation hooks, native player integration and physical Intel/AMD/NVIDIA validation remain separate requirements\n";
 }

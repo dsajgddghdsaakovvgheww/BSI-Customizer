@@ -96,7 +96,7 @@ bool D3d11Pipeline::initialize(ID3D11Device *device,std::string *error){
     depth.FrontFace.StencilFailOp=depth.FrontFace.StencilDepthFailOp=depth.FrontFace.StencilPassOp=D3D11_STENCIL_OP_KEEP;
     depth.FrontFace.StencilFunc=D3D11_COMPARISON_ALWAYS;depth.BackFace=depth.FrontFace;
     if(!result(device->CreateDepthStencilState(&depth,&p.depth),"CreateDepthStencilState",error))return false;
-    // Four float4s: eleven effect weights, three spare, then the packed texel pair
+    // Four float4s: fourteen effect weights, two spare, then the packed texel pair
     // in the last float4. The weight count now exceeds the old 12-float block, and
     // the pair must live outside the weight range or the shader reads a weight
     // as a texel size.

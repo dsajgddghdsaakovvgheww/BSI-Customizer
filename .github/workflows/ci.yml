@@ -128,6 +128,12 @@ jobs:
         run: python tests/game_apk_inspect_test.py
       - name: The status-file helper points at the real profile folder, read-only
         run: python tests/potato_find_status_test.py
+      - name: Prove the potato pass is blocks, not a blur
+        # Compiles and runs the shader's own math: flat blocks, monotonic detail and
+        # colour depth, byte-identical at zero, and guards on ShaderSources.h.
+        run: |
+          g++ -std=c++17 -O2 -I src/shaders -o /tmp/potato-look tests/shaders/potato_look_test.cpp
+          /tmp/potato-look
       - name: Verify bundled Settings-tab pack and complete resource budgets
         run: |
           python tests/settings_panel_icon_pack_test.py

@@ -12,6 +12,7 @@
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <set>
 #include <vector>
 using namespace BsiShaders;
 using Microsoft::WRL::ComPtr;
@@ -40,27 +41,48 @@ void exercise(const Run &run){
         const auto i=(y*width+x)*4;pattern[i]=static_cast<unsigned char>(std::lround(v*255));pattern[i+1]=static_cast<unsigned char>(std::lround(v*.8f*255));pattern[i+2]=static_cast<unsigned char>(std::lround(v*.6f*255));pattern[i+3]=173;
     }
     for(std::size_t i=6;i<controls.size();++i){p=Parameters{};p.enabled=true;p.values[i]=85;require(run(pattern,p)!=pattern,"a spatial shader did not change actual DirectX image pixels");}
-    // Screen-space Smoothness must be a real, monotonic reduction of a textured
-    // frame in the DirectX path too, and zero must stay byte-exact native.
+    // Screen-space Coarseness must build FLAT blocks in the DirectX path and zero
+    // must stay byte-exact native. The old assertion here required a monotonic
+    // detail reduction, which a gaussian satisfies and flat blocks do not — it was
+    // enforcing the blur the user reported. Distinct colour count covers crush.
     Pixels textured(bytes);
     for(UINT y=0;y<height;++y)for(UINT x=0;x<width;++x){
         const auto i=(y*width+x)*4;const bool cell=(((x/4)+(y/4))&1)!=0;
         const auto v=cell?230.f:26.f;textured[i]=static_cast<unsigned char>(v);textured[i+1]=static_cast<unsigned char>(v*.8f);textured[i+2]=static_cast<unsigned char>(v*.6f);textured[i+3]=173;
     }
-    const auto detail=[&](const Pixels &frame){
-        long long total=0;for(UINT y=1;y<height;++y)for(UINT x=1;x<width;++x)for(int c=0;c<3;++c){
-            const auto at=(y*width+x)*4+c;total+=std::llabs(int(frame[at])-int(frame[at-4]))+std::llabs(int(frame[at])-int(frame[at-width*4]));
-        }return total;
+    const auto colours=[&](const Pixels &frame){
+        std::set<unsigned> seen;
+        for(UINT i=0;i+2<bytes;i+=4)seen.insert(unsigned(frame[i])<<16|unsigned(frame[i+1])<<8|frame[i+2]);
+        return seen.size();
     };
-    p=Parameters{};p.enabled=true;require(run(textured,p)==textured,"DirectX zero Smoothness must be byte-exact native");
-    long long previous=detail(textured);
+    const auto flatBlocks=[&](const Pixels &frame,UINT edge){
+        std::size_t flat=0,total=0;
+        for(UINT by=0;by+edge<=height;by+=edge)for(UINT bx=0;bx+edge<=width;bx+=edge){
+            const UINT base=(by+edge/2)*width*4+(bx+edge/2)*4;bool same=true;
+            for(UINT y=by;y<by+edge&&same;++y)for(UINT x=bx;x<bx+edge&&same;++x){
+                const UINT o=(y*width+x)*4;
+                for(int c=0;c<3;++c)if(frame[o+c]!=frame[base+c]){same=false;break;}
+            }
+            if(same)++flat;++total;
+        }
+        return total?flat*100/total:std::size_t(0);
+    };
+    p=Parameters{};p.enabled=true;require(run(textured,p)==textured,"DirectX all-zero must be byte-exact native");
+    const auto nativeColours=colours(textured);
+    std::size_t previousFlat=0;
     for(int percent:{25,50,75,100}){
         p=Parameters{};p.enabled=true;p.values[10]=percent;const auto after=run(textured,p);
-        const auto now=detail(after);require(now<previous,"DirectX Smoothness must reduce visible frame detail monotonically");
-        for(UINT c=3;c<bytes;c+=4)require(after[c]==173,"DirectX Smoothness must not touch source alpha");
-        previous=now;
+        const auto edge=UINT(1+int(std::lround(double(percent)*double(percent)*23.0/10000.0)));
+        const auto flat=flatBlocks(after,edge);
+        require(flat>=previousFlat,"DirectX Coarseness must produce flat blocks, not a gradient");
+        require(flat>90,"DirectX Coarseness left a gradient inside the block: that is a blur");
+        for(UINT c=3;c<bytes;c+=4)require(after[c]==173,"DirectX potato passes must not touch source alpha");
+        previousFlat=flat;
     }
-    require(previous<detail(textured)*62/100,"DirectX 100% Smoothness must be a visible change");
+    p=Parameters{};p.enabled=true;p.values[11]=100;const auto crushed=run(textured,p);
+    require(colours(crushed)<nativeColours,"DirectX Colour crush must reduce the palette");
+    require(colours(crushed)<=12,"DirectX full Colour crush must band visibly");
+    for(UINT c=3;c<bytes;c+=4)require(crushed[c]==173,"colour crush must not touch source alpha");
 }
 void d3d11(){
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> context;
@@ -143,7 +165,7 @@ void d3d12(){
         require(pipeline.render(image.Get(),p,&error),error);idle();transfer(false);okay(readback->Map(0,nullptr,&data),"map actual D3D12 result");Pixels result(bytes);for(UINT row=0;row<height;++row)std::memcpy(result.data()+row*width*4,static_cast<unsigned char*>(data)+footprint.Offset+row*footprint.Footprint.RowPitch,width*4);readback->Unmap(0,nullptr);return result;
     };
     exercise(run);idle();pipeline.release();CloseHandle(event);
-    std::cout<<"PASS: actual D3D12 WARP resources/queue with production On12 shader backend, all 11 controls (ten effects plus frame Smoothness), neutral byte identity, reference math, alpha and copy/presentation-state round trips\n";
+    std::cout<<"PASS: actual D3D12 WARP resources/queue with production On12 shader backend, all 14 controls (ten effects plus the four potato passes), neutral byte identity, reference math, alpha and copy/presentation-state round trips\n";
 }
 }
 int main(int argc,char **argv){if(argc>1&&std::strcmp(argv[1],"d3d12")==0)d3d12();else d3d11();std::cout<<"LIMIT: WARP API fixture, not hardware, DXGI hook, native player UI or Intel/AMD/NVIDIA certification\n";}

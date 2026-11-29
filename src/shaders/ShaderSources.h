@@ -13,6 +13,9 @@ inline std::string vertexSource(bool es, bool core) {
 inline constexpr const char effectBody[] = R"GLSL(
 vec3 pixel(vec2 p){return SAMPLE(frame,clamp(p,texel*.5,vec2(1.)-texel*.5)).rgb;}
 float luminance(vec3 p){return dot(p,vec3(.2126,.7152,.0722));}
+// Standard recursive Bayer construction: values are exact multiples of 1/16.
+float bayer2(vec2 a){a=floor(a);return fract(a.x*.5+a.y*a.y*.75);}
+float bayer4(vec2 a){return bayer2(a*.5)*.25+bayer2(a);}
 void main(){
     vec4 original=SAMPLE(frame,uv);
     vec3 c=original.rgb;
@@ -50,23 +53,60 @@ void main(){
         vec2 p=(uv-.5)*1.41421356;
         c*=1.-weights[9]*.65*smoothstep(.2,1.,dot(p,p));
     }
-    // Coarsen the PRESENTED frame. Independent of the game's textures: it reads
-    // a widening kernel of already-final pixels, so a single-level frame that
-    // no sampler plan can touch still visibly loses detail. The radius grows
-    // with the saved percentage, and 0 weight is bit-exact native.
-    if(weights[10]>0.){
-        float radius=1.+weights[10]*2.;
-        vec3 taps=vec3(0.);
-        float total=0.;
-        for(int y=-3;y<=3;++y)for(int x=-3;x<=3;++x){
-            float distance=sqrt(float(x*x+y*y));
-            float k=max(0.,1.-distance/(radius*1.25));
-            float weight=k*k;
-            taps+=pixel(uv+vec2(float(x),float(y))*texel*radius)*weight;
-            total+=weight;
+    // ---- Frame Coarseness: a LOW-RESOLUTION LOOK, not a blur ----------------
+    // The previous lever here was a widening Gaussian, and that was the mistake:
+    // averaging neighbours to get a softer image is what the display already does
+    // for free, so it read as "the screen went blurry", never as potato graphics.
+    // Low-end presets in shipped games do the OPPOSITE of a blur — fewer, bigger
+    // pixels drawn as flat blocks, a crushed colour range that bands visibly,
+    // optional ordered dither inside the bands, and coarse grain. Four controls so
+    // one can be dialled without dragging the others along:
+    //   weights[10] Coarseness   block size, 1 px at 0
+    //   weights[11] Colour depth bits kept per channel, 8 down to 2
+    //   weights[12] Dither       ordered dither that breaks up the bands
+    //   weights[13] Grain        screen-space noise
+    // Every pass is skipped at zero weight, so a neutral configuration still
+    // reproduces the source frame byte for byte.
+    if(weights[10]>0.||weights[11]>0.||weights[12]>0.||weights[13]>0.){
+        // Block size in SOURCE pixels: 1 px at 0, about 24 px at full, growing
+        // with the square of the slider so the low end stays usable. Point
+        // sampling the block CENTRE keeps edges hard — that is what makes it look
+        // rendered at low resolution instead of smeared.
+        if(weights[10]>0.){
+            // Block EDGE in source pixels, rounded so it is a whole number of
+            // pixels; the uv cell is that edge times the texel size. (An earlier
+            // version divided the frame by the edge and then used the quotient
+            // as an edge, which made the slider go finer as it went up.)
+            float edge=floor(1.+weights[10]*weights[10]*23.+.5);
+            vec2 cell=max(vec2(1.),vec2(edge))*texel;
+            c=pixel((floor(uv/cell)+.5)*cell).rgb;
         }
-        taps/=max(total,1e-5);
-        c=mix(c,taps,weights[10]*.92);
+        // Crush the colour range: 8 bits is invisible, 2 bits is the hard banding
+        // a low-end preset shows. levels-1 keeps 0 and 1 exactly, so black and
+        // white do not shift.
+        if(weights[11]>0.){
+            float levels=pow(2.,mix(8.,2.,weights[11]));
+            float steps=levels-1.;
+            vec3 target=clamp(c,0.,1.);
+            if(weights[12]>0.){
+                // 4x4 ordered dither IN LEVEL UNITS: it only decides which side of
+                // a band boundary a pixel lands on, so it never brightens the frame.
+                target=clamp(target+((bayer4(gl_FragCoord.xy)-.5)*weights[12])/steps,0.,1.);
+            }
+            c=floor(target*steps+.5)/steps;
+        }else if(weights[12]>0.){
+            // Dither without banding still has to do something visible: a fine
+            // ordered pattern, at the amplitude the caller asked for.
+            float offset=(bayer4(gl_FragCoord.xy)-.5)*weights[12]*.06;
+            c=clamp(c+offset,0.,1.);
+        }
+        // Coarse grain, deterministic per pixel so two captures of a still frame
+        // match. No time uniform is needed and nothing animates by itself.
+        if(weights[13]>0.){
+            float n=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.547);
+            c+=(n-.5)*2.*weights[13]*.09;
+        }
+        c=clamp(c,0.,1.);
     }
     OUTPUT=vec4(clamp(c,0.,1.),original.a);
 }
@@ -75,7 +115,7 @@ inline std::string fragmentSource(bool es, bool core) {
     std::string prefix = es ? "#version 100\nprecision highp float;\n" : core ? "#version 150\n" : "#version 120\n";
     prefix += core ? "in vec2 uv;out vec4 outputColor;\n#define SAMPLE texture\n#define OUTPUT outputColor\n"
                    : "varying vec2 uv;\n#define SAMPLE texture2D\n#define OUTPUT gl_FragColor\n";
-    return prefix + "uniform sampler2D frame;uniform vec2 texel;uniform float weights[11];\n" + effectBody;
+    return prefix + "uniform sampler2D frame;uniform vec2 texel;uniform float weights[14];\n" + effectBody;
 }
 inline std::string vulkanVertexSource() {
     return "#version 450\nvoid main(){vec2 p=vec2((gl_VertexIndex<<1)&2,gl_VertexIndex&2);gl_Position=vec4(p*2.-1.,0.,1.);}\n";
@@ -83,7 +123,7 @@ inline std::string vulkanVertexSource() {
 inline std::string vulkanFragmentSource() {
     return std::string("#version 450\nlayout(location=0) out vec4 outputColor;\n"
         "layout(set=0,binding=0) uniform sampler2D frame;\n"
-        "layout(push_constant,std430) uniform Parameters {float weights[11];vec2 texel;};\n"
+        "layout(push_constant,std430) uniform Parameters {float weights[14];vec2 texel;};\n"
         "#define SAMPLE texture\n#define OUTPUT outputColor\n#define uv (gl_FragCoord.xy*texel)\n") + effectBody;
 }
 } // namespace BsiShaders

@@ -127,26 +127,46 @@ def main():
     #     the production pass rendered, plus the live Smoothness weight. A binding
     #     count must never be reported as a frame change.
     for key in ("processedFrames", "frameSmoothness", "framePassEnabled",
-                "framePassNeutral", "renderer", "active", "status"):
+                "framePassNeutral", "potatoAltersFrame", "renderer", "active", "status"):
         assert f'QStringLiteral("{key}")' in bridge, f"the token must report {key}"
-    payload = token(processedFrames=812, frameSmoothness=40, framePassEnabled=True,
-                    framePassNeutral=False, renderer="OpenGL", active=True)
+    for key in ("coarseness", "colordepth", "dither", "grain"):
+        assert f'QStringLiteral("{key}")' in bridge, f"the token must report {key}"
+
+    # A v6 token whose potato passes are on: the picture is genuinely altered.
+    potato = dict(coarseness=55, colordepth=45, dither=30, grain=20,
+                  potatoAltersFrame=True, framePassEnabled=True, framePassNeutral=False)
+    payload = token(processedFrames=812, renderer="OpenGL", active=True, **potato)
     result, verdict = analyze(payload)
     assert result.returncode == 0, result.stdout + result.stderr
     assert verdict["framePass"]["key"] == "frame_active", verdict
     assert "FRAME PASS: frame_active" in result.stdout, result.stdout
+    assert "coarseness 55" in verdict["framePass"]["summary"], verdict["framePass"]
     assert "TEXTURE VERDICT" in result.stdout, "the two answers must stay separate"
 
-    # A rendered pass with Smoothness at 0 means the pass works but nothing is
-    # being smoothed — a different instruction from "the pass is bypassed".
-    result, verdict = analyze(token(processedFrames=900, frameSmoothness=0,
-                                    framePassEnabled=True, framePassNeutral=False))
-    assert verdict["framePass"]["key"] == "frame_active_not_smoothing", verdict
+    # Rendered frames with every potato control at 0 is the v4.1.8 failure: the pass
+    # works, the picture is untouched. It must NOT be reported as a look.
+    zero = dict(coarseness=0, colordepth=0, dither=0, grain=0,
+                potatoAltersFrame=False, framePassEnabled=True, framePassNeutral=False)
+    result, verdict = analyze(token(processedFrames=900, **zero))
+    assert verdict["framePass"]["key"] == "frame_active_not_changing", verdict
+    assert "identical to native" in verdict["framePass"]["summary"], verdict
     assert "raise" in verdict["framePass"]["summary"].lower()
 
-    # No rendered frame and a live setting: say it is bypassed, not that it worked.
-    result, verdict = analyze(token(processedFrames=0, frameSmoothness=75,
+    # Dither/grain alone are nearly subliminal: say so rather than claiming a look.
+    weak = dict(coarseness=0, colordepth=0, dither=30, grain=20,
+                potatoAltersFrame=False, framePassEnabled=True, framePassNeutral=False)
+    result, verdict = analyze(token(processedFrames=900, **weak))
+    assert verdict["framePass"]["key"] == "frame_active_weak", verdict
+    assert "coarseness" in verdict["framePass"]["summary"].lower()
+
+    # A v5 token cannot say "altered": its only lever was the blur that was removed.
+    # It must be read as "rendered but nothing visible", not promoted to a pass.
+    result, verdict = analyze(token(processedFrames=900, frameSmoothness=0,
                                     framePassEnabled=True, framePassNeutral=False))
+    assert verdict["framePass"]["key"] == "frame_active_not_changing", verdict
+
+    # No rendered frame and a live setting: say it is bypassed, not that it worked.
+    result, verdict = analyze(token(processedFrames=0, **potato))
     assert verdict["framePass"]["key"] == "frame_bypassed", verdict
     assert "not rendered a frame" in verdict["framePass"]["summary"]
 
@@ -207,10 +227,34 @@ def main():
     assert known, "every accepted schema must live in one list"
     names = re.findall(r'"(bsi\.shaders\.v\d+)"', known.group(1))
     assert len(names) == len(set(names)) and names == sorted(names), names
-    # The version decode must not fall through to the newest schema silently.
-    assert "schema==QLatin1String(\"bsi.shaders.v4\")?4:5" in prefs, "v5 is the explicit fall-through"
+    # The version decode must not fall through to the newest schema silently: every
+    # older schema is named explicitly and only the current one is the fall-through.
+    assert "schema==QLatin1String(\"bsi.shaders.v5\")?5:6" in prefs, (
+        "v6 is the explicit fall-through and v5 must still be decoded as v5")
+    # v5 kept ONE screen-space lever ("smoothness") that applied a widening Gaussian;
+    # v6 replaced it with the potato passes. A saved value must be carried onto
+    # Coarseness, not dropped to zero — a silent zero would look like "not fixed".
+    assert "version==5" in prefs and "coarseness" in prefs, (
+        "the v5 smoothness value must be remapped onto the potato pass")
+    counts = re.search(r"std::size_t controlCount\(int version\)\{(.*?)\}", prefs, re.S)
+    assert counts, "controlCount must stay greppable"
+    assert "version==5?11:10" in counts.group(1) or "version>=6" in counts.group(1), (
+        "v5 has eleven controls and v6 has the full list; a v5 file is not a v6 file")
     assert written.group(1) in names, (
         f"a journal written as {written.group(1)} would be refused on reopen")
+
+    # 8c. The token must report the potato passes themselves, and distinguish "the
+    #     frame pass rendered" from "the frame pass changed the picture". v4.1.8
+    #     reported a blur under the name Smoothness and the user's own file showed
+    #     processedFrames climbing while the look never appeared.
+    for field in ("coarseness", "colordepth", "dither", "grain"):
+        assert f'\"{field}\"' in bridge, f"the token must report {field}"
+    assert "potatoAltersFrame" in bridge, (
+        "a rendered frame is not the same as a frame the potato pass altered")
+    assert "potatoValue(settings" in bridge and "frameAltered(settings)" in bridge
+    for key in ("coarseness", "colordepth", "dither", "grain"):
+        assert f'std::string(controls[i].key)=="{key}"' in bridge, (
+            f"{key} must be part of the change stamp, or the file freezes")
 
     # 9. Both Windows detail metrics must compare against a real NEIGHBOUR in both
     #    axes. A hand-typed vertical term once subtracted the row stride itself, so
@@ -229,7 +273,9 @@ def main():
           "first blocker instead of guessing, never sells a binding count as visible pixels, "
           "treats a missing token as an absent measurement, and the writer stays on the "
           "existing 1-second UI tick with no GL query, no upload and no game content; "
-          "every effect weight fits the constant block without aliasing the texel pair")
+          "every effect weight fits the constant block without aliasing the texel pair, "
+          "the potato passes are reported by name and are part of the change stamp, and a "
+          "v5 smoothness value survives as Coarseness instead of silently becoming zero")
     print("LIMIT: classifier contract plus a source-level writer contract; the Qt build in "
           "CI is what proves the bridge still compiles and links")
     return 0

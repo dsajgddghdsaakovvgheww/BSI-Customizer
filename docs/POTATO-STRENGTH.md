@@ -120,7 +120,18 @@ implemented. Opaque mipmapped HUD/RGB data maps may also change. No allocated-
 memory, FPS, universal GPU/API or account-safety promise; no original DLL/code
 redistribution, public release, merge or tag.
 
-## Frame Smoothness: what it is, and what it is not
+## Frame Smoothness (v4.1.8) → the potato passes (v4.1.9): what went wrong
+
+v4.1.8 shipped one screen-space lever named "Smoothness" that applied a widening
+Gaussian, and the in-game evidence showed why that was wrong: `processedFrames` reached
+9763 with the pass unambiguously running, and the visible result was a blurred game, not
+a low-end one. A blur averages neighbours, which is what a display already does; "potato
+graphics" means the opposite — fewer, bigger pixels, a crushed palette, banding and
+grain. v4.1.9 replaces that lever with four passes and adds
+`potatoAltersFrame`/`coarseness`/`colordepth`/`dither`/`grain` to the status token so
+"the pass rendered" can no longer be confused with "the picture changed".
+
+v4.1.8's own verification, kept for the record:
 
 The status token settles the question the mip plans kept failing: the inspected
 game resource is a **256x256 `GL_RGB` texture with `single-level=1`, immutable=0,

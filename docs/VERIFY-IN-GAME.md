@@ -1,4 +1,14 @@
-# Verifying the frame Smoothness in *your* game
+# Verifying the potato pass in *your* game
+
+> **Correction, v4.1.9.** The v4.1.8 lever described below as "Smoothness" applied a
+> widening Gaussian. Rendering frames through a blur is not potato graphics, and the
+> user's own status file proved the difference: `processedFrames` climbed to 9763 while
+> the picture just looked soft. The control is replaced by four passes — **Coarseness**
+> (flat blocks, point sampled), **Colour crush** (palette banding), **Dither**, **Grain**
+> — and the token now reports each one plus `potatoAltersFrame`. Everything below about
+> reading the token still applies; read `coarseness`/`colordepth` where it says
+> `frameSmoothness`, and note that `frame_active_not_changing` is the verdict that
+> catches exactly the v4.1.8 mistake.
 
 Nothing in this repository can see your game. The tests here run on software
 renderers (ANGLE/SwiftShader, Mesa llvmpipe, WARP) and prove the shader maths, the
@@ -71,8 +81,9 @@ The two answers are deliberately separate:
 
 | FRAME PASS key | meaning |
 | --- | --- |
-| `frame_active` | frames rendered **with** Smoothness above 0 |
-| `frame_active_not_smoothing` | the pass works, Smoothness is 0 — raise it |
+| `frame_active` | frames rendered **and** Coarseness or Colour crush above 0 |
+| `frame_active_not_changing` | frames rendered with every potato pass at 0 — nothing was altered |
+| `frame_active_weak` | only Dither/Grain are on; those barely move a frame |
 | `frame_off` | the post-process pass is off/neutral; nothing is drawn |
 | `frame_bypassed` | enabled but never rendered; DirectX/Vulkan-only games keep native frames |
 | unknown | the token predates these fields; nothing can be concluded |

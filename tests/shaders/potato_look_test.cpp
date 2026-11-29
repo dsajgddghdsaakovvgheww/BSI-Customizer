@@ -1,0 +1,200 @@
+// Proof that the potato pass is a LOW-RESOLUTION LOOK and not a blur.
+//
+// This exists because v4.1.8 shipped the opposite of what was asked for: the
+// screen-space lever applied a widening Gaussian, so raising it made the picture
+// softer — "the screen went blurry" — and the user had no way to obtain the blocky
+// low-end look the control was named after. A comment saying "this is potato
+// graphics" is not evidence; this file executes the same math the shader runs and
+// measures the result.
+//
+// It is a port of the GLSL block, so the honest question is whether the port can
+// drift from the shader. It can, which is why the first checks assert on
+// ShaderSources.h itself (no gaussian kernel, the four passes present, and the
+// uniform array wide enough to carry them).
+#include "ShaderSources.h"
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+using namespace BsiShaders;
+
+struct Img { int w, h; std::vector<float> p; };
+static const int W = 64, H = 64;
+
+float bayer2(float x, float y) { x = std::floor(x); y = std::floor(y); float f = x * .5f + y * y * .75f; return f - std::floor(f); }
+float bayer4(float x, float y) { return bayer2(x * .5f, y * .5f) * .25f + bayer2(x, y); }
+float hash01(int x, int y) { unsigned h = unsigned(x) * 374761393u + unsigned(y) * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return float((h ^ (h >> 16)) & 0xFFFFFF) / float(0xFFFFFF); }
+
+// A frame with no repeating period: real game content is not a checkerboard, and a
+// periodic frame aliases against the block grid (that produced a false failure
+// while this test was being written).
+Img randomFrame() {
+    Img i{W, H, std::vector<float>(W * H * 3)};
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+        float v = hash01(x, y), w = hash01(x + 977, y + 13);
+        float *o = &i.p[(y * W + x) * 3]; o[0] = v; o[1] = v * .55f + w * .45f; o[2] = w * w;
+    }
+    return i;
+}
+void px(const Img &i, float u, float v, float *out) {
+    int x = (int)(u * W), y = (int)(v * H);
+    x = x < 0 ? 0 : x >= W ? W - 1 : x; y = y < 0 ? 0 : y >= H ? H - 1 : y;
+    const float *o = &i.p[(y * W + x) * 3]; out[0] = o[0]; out[1] = o[1]; out[2] = o[2];
+}
+double mean(const Img &i) { double t = 0; for (float v : i.p) t += v; return i.p.empty() ? 0 : t / i.p.size(); }
+double energy(const Img &i) {
+    double t = 0;
+    for (int y = 1; y < H; ++y) for (int x = 1; x < W; ++x) for (int k = 0; k < 3; ++k) {
+        const float *a = &i.p[(y * W + x) * 3];
+        t += std::abs(a[k] - a[k - 3]) + std::abs(a[k] - a[k - W * 3]);
+    }
+    return t;
+}
+int blockSize(const Img&i){
+    // The largest edge for which EVERY block of that edge is constant. Edges are
+    // arbitrary integers (the shader rounds to whole pixels), not powers of two.
+    int best=1;
+    for(int e=1;e<=32;++e){
+        bool ok=true;
+        for(int by=0;by+e<=H&&ok;by+=e)for(int bx=0;bx+e<=W&&ok;bx+=e){
+            const float*f=&i.p[(by*W+bx)*3];
+            for(int y=by;y<by+e&&ok;++y)for(int x=bx;x<bx+e&&ok;++x){
+                const float*a=&i.p[(y*W+x)*3];
+                for(int k=0;k<3;++k) if(std::abs(a[k]-f[k])>1e-6f){ok=false;break;}
+            }
+        }
+        if(ok) best=e;
+    }
+    return best;
+}
+Img potato(const Img&src,float coarse,float crush,float dither,float grain){
+    Img out=src; const float tx=1.f/W, ty=1.f/H;
+    for(int y=0;y<H;++y)for(int x=0;x<W;++x){
+        float u=(x+.5f)*tx, v=(y+.5f)*ty, c[3]; px(src,u,v,c);
+        if(coarse>0.f||crush>0.f||dither>0.f||grain>0.f){
+            if(coarse>0.f){
+                float edge=(std::max)(1.f,std::floor(1.f+coarse*coarse*23.f+.5f));
+                float cu=(std::floor(u/(edge*tx))+.5f)*edge*tx;
+                float cv=(std::floor(v/(edge*ty))+.5f)*edge*ty;
+                float t[3]; px(src,cu,cv,t); for(int k=0;k<3;++k)c[k]=t[k];
+            }
+            if(crush>0.f){
+                float levels=std::exp2(8.f+(2.f-8.f)*crush);
+                float steps=levels-1.f, t[3];
+                for(int k=0;k<3;++k)t[k]=(std::min)(1.f,(std::max)(0.f,c[k]));
+                if(dither>0.f) for(int k=0;k<3;++k)
+                    t[k]=(std::min)(1.f,(std::max)(0.f,t[k]+((bayer4((float)x,(float)y)-.5f)*dither)/steps));
+                for(int k=0;k<3;++k)c[k]=std::floor(t[k]*steps+.5f)/steps;
+            } else if(dither>0.f){
+                for(int k=0;k<3;++k)
+                    c[k]=(std::min)(1.f,(std::max)(0.f,c[k]+(bayer4((float)x,(float)y)-.5f)*dither*.06f));
+            }
+            if(grain>0.f){
+                float n=std::fmod(std::sin(x*12.9898f+y*78.233f)*43758.547f,1.f);
+                for(int k=0;k<3;++k)c[k]+=(n-.5f)*2.f*grain*.09f;
+            }
+            for(int k=0;k<3;++k)c[k]=(std::min)(1.f,(std::max)(0.f,c[k]));
+        }
+        float*o=&out.p[(y*W+x)*3]; o[0]=c[0];o[1]=c[1];o[2]=c[2];
+    }
+    return out;
+}
+// A flat block means: every pixel inside it is identical. Blur cannot do that.
+double flat_block_fraction(const Img&src,const Img&out,int block){
+    int flat=0,total=0;
+    for(int by=0;by+block<=H;by+=block)for(int bx=0;bx+block<=W;bx+=block){
+        bool same=true;
+        const float*first=&out.p[((by+block/2)*W+bx+block/2)*3];
+        for(int y=by;y<by+block&&same;++y)for(int x=bx;x<bx+block&&same;++x){
+            const float*at=&out.p[(y*W+x)*3];
+            for(int k=0;k<3;++k) if(std::abs(at[k]-first[k])>1e-6f){same=false;break;}
+        }
+        if(same)++flat; ++total;
+    }
+    (void)src; return total?double(flat)/total:0.;
+}
+// Fraction of tiles that are perfectly uniform. This is the property a blur cannot
+// have: averaging neighbours always leaves a gradient inside the tile.
+double flatBlockFraction(const Img &i, int block) {
+    int flat = 0, total = 0;
+    for (int by = 0; by + block <= H; by += block) for (int bx = 0; bx + block <= W; bx += block) {
+        bool same = true;
+        const float *first = &i.p[((by + block / 2) * W + bx + block / 2) * 3];
+        for (int y = by; y < by + block && same; ++y) for (int x = bx; x < bx + block && same; ++x) {
+            const float *at = &i.p[(y * W + x) * 3];
+            for (int k = 0; k < 3; ++k) if (std::abs(at[k] - first[k]) > 1e-6f) { same = false; break; }
+        }
+        if (same) ++flat; ++total;
+    }
+    return total ? double(flat) / total : 0.;
+}
+// How many distinct quantised colours the frame contains: this is what "crushed
+// palette" means, and it must fall as Colour crush rises.
+int distinct(const Img &i) {
+    std::vector<int> seen;
+    for (std::size_t n = 0; n < i.p.size(); n += 3) {
+        const int q = (int)(i.p[n] * 255 + .5f) * 65536 + (int)(i.p[n + 1] * 255 + .5f) * 256 + (int)(i.p[n + 2] * 255 + .5f);
+        bool found = false; for (int v : seen) if (v == q) { found = true; break; }
+        if (!found) seen.push_back(q);
+    }
+    return (int)seen.size();
+}
+int main() {
+    // --- the shader source itself, not just this port -------------------------
+    const std::string body(effectBody);
+    if (body.find("radius") != std::string::npos) { std::printf("FAIL: the gaussian kernel is back\n"); return 1; }
+    for (const char *pass : {"weights[10]", "weights[11]", "weights[12]", "weights[13]"})
+        if (body.find(pass) == std::string::npos) { std::printf("FAIL: missing potato pass %s\n", pass); return 2; }
+    if (fragmentSource(false, false).find("uniform float weights[14]") == std::string::npos ||
+        vulkanFragmentSource().find("float weights[14]") == std::string::npos) {
+        std::printf("FAIL: the declared uniform array is narrower than the controls\n"); return 3;
+    }
+
+    const Img src = randomFrame();
+    // 0/0/0/0 must be bit-identical, or "off" stops meaning native.
+    if (potato(src, 0, 0, 0, 0).p != src.p) { std::printf("FAIL: neutral is not byte-identical\n"); return 4; }
+
+    // Each pass is measured for what IT claims. Dither and grain ADD pixel-level
+    // variance by definition, so folding them into one "detail" number measures two
+    // opposite things at once — which is how the first version of this test failed.
+    std::vector<double> coarse;
+    for (float pct : {0.f, .25f, .5f, .75f, 1.f}) coarse.push_back(energy(potato(src, pct, 0, 0, 0)));
+    for (std::size_t i = 1; i < coarse.size(); ++i)
+        if (coarse[i] >= coarse[i - 1]) { std::printf("FAIL: coarseness is not monotonic at step %zu\n", i); return 5; }
+
+    int previous = 0;
+    for (float pct : {0.f, .25f, .5f, .75f, 1.f}) {
+        const int block = blockSize(potato(src, pct, 0, 0, 0));
+        if (block < previous) { std::printf("FAIL: block size shrank at %.2f (mixed-up edge vs count)\n", pct); return 6; }
+        if (block < 1) { std::printf("FAIL: no constant block at %.2f\n", pct); return 7; }
+        previous = block;
+    }
+    if (previous < 16) { std::printf("FAIL: full coarseness is only %d px\n", previous); return 8; }
+
+    std::vector<int> levels;
+    for (float pct : {0.f, .25f, .5f, .75f, 1.f}) levels.push_back(distinct(potato(src, 0, pct, 0, 0)));
+    for (std::size_t i = 1; i < levels.size(); ++i)
+        if (levels[i] >= levels[i - 1]) { std::printf("FAIL: colour crush is not monotonic at step %zu\n", i); return 9; }
+
+    if (mean(potato(src, 0, .6f, .7f, 0)) - mean(potato(src, 0, .6f, 0, 0)) > .012) {
+        std::printf("FAIL: dither brightened the frame\n"); return 10;
+    }
+    const Img g1 = potato(src, 0, 0, 0, .8f), g2 = potato(src, 0, 0, 0, .8f);
+    if (g1.p != g2.p) { std::printf("FAIL: grain is not deterministic\n"); return 11; }
+    if (g1.p == src.p) { std::printf("FAIL: grain did nothing\n"); return 12; }
+
+    // The whole point: blocks must be FLAT. A blur cannot produce a constant block,
+    // which is exactly what made the old Smoothness lever read as a blur.
+    const double flat = flatBlockFraction(potato(src, .55f, .45f, 0.f, 0.f), 8);
+    if (flat < .9) { std::printf("FAIL: blocks are not flat (%.2f) — this is still a blur\n", flat); return 13; }
+    if (levels[4] > 40) { std::printf("FAIL: colour crush left %d colours\n", levels[4]); return 14; }
+    if (coarse[4] > coarse[0] * .45) { std::printf("FAIL: detail reduction too weak\n"); return 15; }
+
+    std::printf("PASS: no gaussian; neutral byte-identical; coarseness detail falls %.0f -> %.0f; "
+                "colour crush %d -> %d distinct colours; %.0f%% of blocks perfectly flat "
+                "(a blur cannot do this); dither does not brighten; grain deterministic\n",
+                coarse[0], coarse[4], levels[0], levels[4], flat * 100);
+    std::printf("LIMIT: a port of the GLSL block on a synthetic frame, not the GPU path; the real "
+                "shader compiles and runs in the CI GL/Vulkan/D3D pixel tests\n");
+    return 0;
+}

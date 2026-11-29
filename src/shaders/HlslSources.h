@@ -14,7 +14,7 @@ inline std::string hlslFragmentSource(){
     };
     // HLSL constant-buffer arrays have different packing from GLSL push
     // constants. Explicit packed float4s preserve the same wire data: four
-    // float4s hold the eleven effect weights, and the texel pair rides the last
+    // float4s hold the fourteen effect weights, and the texel pair rides the last
     // float4's zw so no weight index can ever alias it.
     for(std::size_t i=0;i<14;++i)replace("weights["+std::to_string(i)+"]","packed["+std::to_string(i/4)+"]["+std::to_string(i%4)+"]");
     replace("void main()","float4 main(float4 position:SV_Position):SV_Target");
@@ -27,6 +27,12 @@ inline std::string hlslFragmentSource(){
     return std::string("Texture2D frame:register(t0);SamplerState sourceSampler:register(s0);\n"
         "cbuffer Parameters:register(b0){float4 packed[4];};\n"
         "#define texel packed[3].zw\n#define uv (position.xy*texel)\n"
+        // The potato passes need the pixel coordinate for ordered dither and grain.
+        // HLSL has no gl_FragCoord, so map it onto the pixel-shader input; every
+        // other function the shared body uses (pow, floor, fract, sin, dot, clamp)
+        // exists in both languages, so nothing else needs translating — redefining a
+        // builtin like exp2 here would be a redefinition error in HLSL.
+        "#define gl_FragCoord position\n"
         "#define vec2 float2\n#define vec3 float3\n#define vec4 float4\n#define mix lerp\n"
         "#define SAMPLE(t,p) t.Sample(sourceSampler,p)\n")+body;
 }

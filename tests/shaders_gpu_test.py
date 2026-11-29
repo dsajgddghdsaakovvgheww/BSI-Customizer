@@ -178,7 +178,7 @@ def main():
             render(values)
             observed = pixels()[:3]
             assert all(abs(observed[i] - round(expected[i] * 255)) <= 1 for i in range(3)), (index, observed, list(expected))
-        for index in (6, 7, 8, 9, 10):
+        for index in (6, 7, 8, 9, 10, 11, 12, 13):
             pattern()
             before = pixels()
             values = [0] * CONTROLS
@@ -188,24 +188,62 @@ def main():
             assert after != before, f"spatial shader {index} did not change real framebuffer pixels"
             assert all(after[i] == before[i] for i in range(3, len(after), 4)), "shader must preserve source alpha"
             if index == 10:
-                # Screen-space Smoothness is the lever for a game whose only
-                # sampled texture is ONE level: prove it coarsens a real frame
-                # monotonically and still reproduces native at zero.
-                energy = []
+                # Coarseness is the lever for a game whose only sampled texture is ONE
+                # level, and it must build FLAT blocks. The previous assertion here
+                # required detail to fall monotonically, which a gaussian satisfies
+                # and blocks do not — it was enforcing the very blur the user
+                # reported. Measure what the pass claims instead.
+                def palette(frame):
+                    return len({tuple(frame[i:i + 3]) for i in range(0, len(frame), 4)})
+
+                def flat_fraction(frame, edge):
+                    flat = total = 0
+                    for by in range(0, SIZE - edge + 1, edge):
+                        for bx in range(0, SIZE - edge + 1, edge):
+                            base = ((by + edge // 2) * SIZE + bx + edge // 2) * 4
+                            same = True
+                            for y in range(by, by + edge):
+                                for x in range(bx, bx + edge):
+                                    at = (y * SIZE + x) * 4
+                                    if any(frame[at + c] != frame[base + c] for c in range(3)):
+                                        same = False
+                                        break
+                                if not same:
+                                    break
+                            flat += 1 if same else 0
+                            total += 1
+                    return flat / total if total else 0.
+
+                pattern(detailed=True)
+                native = pixels()
+                native_palette = palette(native)
+                detail = []
                 for percent in (0, 25, 50, 75, 100):
-                    pattern(detailed=True)
-                    native_energy = energy_of(pixels())
+                    values = [0] * CONTROLS
                     values[10] = percent
                     render(values)
-                    energy.append(energy_of(pixels()))
-                assert energy[0] == native_energy, "0% Smoothness must be the native frame"
-                assert energy == sorted(energy, reverse=True), ("Smoothness must monotonically reduce detail", energy)
-                assert len(set(energy)) == len(energy), ("each Smoothness step must be distinct", energy)
-                # Half is a real, visible reduction of a textured frame. (A soft
-                # gradient frame has almost no detail for ANY screen filter to
-                # remove, which is why this case uses the textured pattern.)
-                assert energy[-1] < native_energy * 0.62, ("100% Smoothness must be a visible change", energy)
-                mo_detail["smoothness"] = energy
+                    detail.append(energy_of(pixels()))
+                assert detail[0] == energy_of(native), "0% Coarseness must be the native frame"
+                # Flat blocks, on the production GL pipeline, at every step.
+                for percent in (25, 50, 75, 100):
+                    values = [0] * CONTROLS
+                    values[10] = percent
+                    render(values)
+                    edge = min(SIZE // 2, 1 + round(percent * percent * 23 / 10000))
+                    share = flat_fraction(pixels(), edge)
+                    assert share > .9, ("Coarseness must render flat blocks, not a gradient "
+                                        f"(step {percent}: {share:.2f} flat)")
+                # Colour crush must collapse the palette without touching alpha.
+                values = [0] * CONTROLS
+                values[11] = 100
+                render(values)
+                crushed = pixels()
+                assert palette(crushed) < native_palette, "Colour crush must reduce the palette"
+                assert palette(crushed) <= 16, ("full Colour crush must band visibly: "
+                                                f"{palette(crushed)} colours")
+                assert all(crushed[i] == native[i] for i in range(3, len(crushed), 4)), \
+                    "the potato passes must preserve source alpha"
+                mo_detail["smoothness"] = detail
         flat()
         viewport(2, 3, 47, 49)
         scissor(4, 5, 11, 13)
@@ -246,8 +284,8 @@ def main():
     native("eglDestroySurface", U, P, P)(display, surface)
     native("eglDestroyContext", U, P, P)(display, context)
     native("eglTerminate", U, P)(display)
-    print("Frame Smoothness detail per percent:", mo_detail.get("smoothness"))
-    print("PASS: production C++ " + ("desktop OpenGL core" if desktop else "GLES") + " pipeline changes real pixels for all 10 effects plus frame Smoothness (monotonic detail reduction, native at 0%); neutral byte identity, reference color math, source alpha, host-state restoration, pending error preservation and invalid input guards")
+    print("Potato Coarseness detail per percent:", mo_detail.get("smoothness"))
+    print("PASS: production C++ " + ("desktop OpenGL core" if desktop else "GLES") + " pipeline changes real pixels for all 10 effects plus the four potato passes (flat blocks, palette collapse, native at 0%); neutral byte identity, reference color math, source alpha, host-state restoration, pending error preservation and invalid input guards")
     print("LIMIT: software/API test only; Windows hooks, native Settings integration, DirectX/Vulkan and physical GPU-vendor coverage remain unverified")
 
 

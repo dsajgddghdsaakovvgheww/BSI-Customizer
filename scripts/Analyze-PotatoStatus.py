@@ -82,29 +82,45 @@ def frame_pass(token: dict) -> dict | None:
     """What the presentation pass itself did, when the token even says.
 
     `processedFrames` only increments when the production pass rendered on the
-    identified game surface, so it is the in-game answer to "is my picture being
-    changed" — not the texture-eligibility path below it.
+    identified game surface, so it answers "is my picture going through the pass" —
+    not the texture-eligibility path below it. It does NOT answer "did the picture
+    change": that needs a pass with a non-zero weight, which is what `potato` and
+    `potatoAltersFrame` report. v4.1.8 proved the difference the hard way — its
+    frames rendered with the one screen lever at 0 and the user saw no change.
     """
     if "processedFrames" not in token:
         return None
     processed = number(token, "processedFrames") or 0
-    smoothness = number(token, "frameSmoothness")
+    passes = {key: number(token, key) for key in ("coarseness", "colordepth", "dither", "grain")}
+    legacy = number(token, "frameSmoothness")  # v5 only: the control that blurred
+    moves = {key: value for key, value in passes.items() if value}
+    alters = token.get("potatoAltersFrame")
     enabled = token.get("framePassEnabled")
     neutral = token.get("framePassNeutral")
-    result = {"processedFrames": processed, "frameSmoothness": smoothness,
-              "framePassEnabled": enabled, "framePassNeutral": neutral}
-    if processed > 0 and smoothness:
+    result = {"processedFrames": processed, "framePassEnabled": enabled,
+              "framePassNeutral": neutral, "passes": passes}
+    if any(value is not None for value in passes.values()):
+        result["frameSmoothness"] = passes.get("coarseness")
+    elif legacy is not None:
+        result["frameSmoothness"] = legacy
+    setting = ", ".join(f"{key} {value}" for key, value in sorted(moves.items())) or "all at 0"
+    if processed > 0 and alters:
         result["key"] = "frame_active"
         result["summary"] = (
             f"The frame pass rendered {processed} game frame(s) on the identified game "
-            f"surface with Smoothness at {smoothness}. The picture you saw was processed; "
-            "compare it against 0 to see the difference for yourself.")
-    elif processed > 0:
-        result["key"] = "frame_active_not_smoothing"
+            f"surface with {setting}. The picture you saw was altered; compare it against "
+            "a neutral preset to see the difference for yourself.")
+    elif processed > 0 and moves:
+        result["key"] = "frame_active_weak"
         result["summary"] = (
-            f"The frame pass rendered {processed} game frame(s), but Smoothness is "
-            f"{'0' if smoothness in (None, 0) else smoothness}. The pass works; raise "
-            "Smoothness above 0 to change the picture.")
+            f"The frame pass rendered {processed} game frame(s) with only {setting}. Dither "
+            "and grain barely move a frame on their own; raise Coarseness or Colour crush.")
+    elif processed > 0:
+        result["key"] = "frame_active_not_changing"
+        result["summary"] = (
+            f"The frame pass rendered {processed} game frame(s) but every potato control is "
+            "0, so the frames came out identical to native. Raise Coarseness (or pick the "
+            "'Potato graphic' preset) — a rendering pass with nothing to do is not a look.")
     elif neutral is True or enabled is False:
         result["key"] = "frame_off"
         result["summary"] = (

@@ -2,6 +2,7 @@
 #include "ShaderPreferences.h"
 #include "Runtime.h"
 #include <cstdio>
+#include <string>
 #include <QtGlobal>
 #include <QCoreApplication>
 #include <QClipboard>
@@ -90,6 +91,17 @@ QString tokenDetail(const QString &text){
     }
     return kept.join(QLatin1Char('\n'));
 }
+int potatoValue(const Parameters &settings,const char *key){
+    for(std::size_t i=0;i<controls.size();++i)
+        if(std::string(controls[i].key)==key)return settings.values[i];
+    return 0;
+}
+// True only when a pass that changes the PICTURE has a non-zero weight. Dither and
+// grain alone are nearly subliminal on a flat frame; coarseness and colour crush
+// are what a person actually sees, so those are what "altered" means.
+bool frameAltered(const Parameters &settings){
+    return settings.enabled&&(potatoValue(settings,"coarseness")>0||potatoValue(settings,"colordepth")>0);
+}
 template<std::size_t N> QVariantMap auditCounters(const std::array<const char*,N> &labels,const std::array<std::uint64_t,N> &values){
     QVariantMap result;
     for(std::size_t i=0;i<N;++i)result.insert(QString::fromLatin1(labels[i]),QVariant::fromValue<qulonglong>(values[i]));
@@ -125,10 +137,15 @@ void ShaderBridge::writeStatusToken(){
     // live frame facts in the change check, or the file would freeze at the first
     // written value and never show progress.
     const auto settings=Runtime::instance().settings();
-    const QString stamp=block+QStringLiteral("|%1|%2|%3")
-        .arg(Runtime::instance().metrics().processed)
-        .arg(settings.values[controls.size()-1])
-        .arg(settings.enabled?1:0);
+    // Every potato value is part of the stamp: moving Coarseness while Grain stays
+    // at 0 would otherwise leave the file showing the old numbers.
+    QString potato;
+    for(std::size_t i=0;i<controls.size();++i)
+        if(std::string(controls[i].key)=="coarseness"||std::string(controls[i].key)=="colordepth"
+           ||std::string(controls[i].key)=="dither"||std::string(controls[i].key)=="grain")
+            potato+=QStringLiteral("|%1").arg(settings.values[i]);
+    const QString stamp=block+QStringLiteral("|%1|%2").arg(Runtime::instance().metrics().processed).arg(potato)
+        +QStringLiteral("|%1").arg(settings.enabled?1:0);
     if(block.isEmpty()||stamp==s.lastToken)return;
     const auto savedValues=s.preferences.values();
     // The user needs one thing from this file: where it is. Print it once per
@@ -152,7 +169,19 @@ void ShaderBridge::writeStatusToken(){
     // `processedFrames` only increments when the production pass actually rendered
     // on the identified game surface, so a climbing count is the difference between
     // "Smoothness is changing your picture" and "the pass is being bypassed".
-    token.insert(QStringLiteral("frameSmoothness"),settings.values[controls.size()-1]);
+    // The potato passes, by name, so the classifier and the user can tell "the
+    // pass rendered" from "the pass rendered something visible". frameSmoothness
+    // is kept for older readers but now reports Coarseness, the control that
+    // replaced the blurring one.
+    for(std::size_t i=0;i<controls.size();++i){
+        const std::string key=controls[i].key;
+        if(key=="coarseness")token.insert(QStringLiteral("coarseness"),settings.values[i]);
+        else if(key=="colordepth")token.insert(QStringLiteral("colordepth"),settings.values[i]);
+        else if(key=="dither")token.insert(QStringLiteral("dither"),settings.values[i]);
+        else if(key=="grain")token.insert(QStringLiteral("grain"),settings.values[i]);
+    }
+    token.insert(QStringLiteral("frameSmoothness"),potatoValue(settings,"coarseness"));
+    token.insert(QStringLiteral("potatoAltersFrame"),frameAltered(settings));
     token.insert(QStringLiteral("framePassEnabled"),settings.enabled);
     token.insert(QStringLiteral("framePassNeutral"),settings.neutral());
     const auto metricsValue=metrics();

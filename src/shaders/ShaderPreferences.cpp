@@ -8,7 +8,9 @@
 #include <QLockFile>
 #include <QMetaType>
 #include <QSaveFile>
+#include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace BsiShaders {
 namespace {
@@ -51,15 +53,17 @@ QVariantMap configValues(const ShaderSavedConfiguration &c){
 // One list for every schema this build accepts. The journal embed and the file
 // itself must agree, or an interrupted save becomes unrecoverable.
 bool knownSchema(const QString &schema){
-    for(const char *name:{"bsi.shaders.v1","bsi.shaders.v2","bsi.shaders.v3","bsi.shaders.v4","bsi.shaders.v5"})
+    for(const char *name:{"bsi.shaders.v1","bsi.shaders.v2","bsi.shaders.v3","bsi.shaders.v4","bsi.shaders.v5","bsi.shaders.v6"})
         if(schema==QLatin1String(name))return true;
     return false;
 }
 std::size_t controlCount(int version){
-    // v1-v4 always had the ten original controls; the eleventh arrived in v5.
-    return version>=5?controls.size():10;
+    // v1-v4 had the ten original controls, v5 added the eleventh (Smoothness),
+    // and v6 replaced that one blur lever with the four potato passes.
+    if(version>=6)return controls.size();
+    return version==5?11:10;
 }
-bool decodeValues(const QVariantMap &map,ShaderSavedConfiguration *c,QString *error,int version=5){
+bool decodeValues(const QVariantMap &map,ShaderSavedConfiguration *c,QString *error,int version=6){
     const bool legacy=version==1;
     const std::size_t expected=controlCount(version);
     if(map.size()!=int(expected)+(legacy?1:version==2?2:version==3?4:5)||map.value(QStringLiteral("enabled")).userType()!=QMetaType::Bool)
@@ -69,6 +73,20 @@ bool decodeValues(const QVariantMap &map,ShaderSavedConfiguration *c,QString *er
         if(!integer(map.value(QString::fromLatin1(controls[i].key)),controls[i].minimum,controls[i].maximum,&c->visual.values[i]))
             return refuse(error,QStringLiteral("Shader values must be finite integer steps in their supported ranges."));
     for(std::size_t i=expected;i<controls.size();++i)c->visual.values[i]=0;
+    if(version==5){
+        // v5 kept one screen-space lever in values[10], "smoothness", which applied a
+        // widening Gaussian — a blur, not the blocky low-end look the control
+        // promised. v6 replaced it with the potato passes, so carry the saved value
+        // onto Coarseness at the same percentage: the intent (make the frame look cheaper) survives
+        // the correction, and a saved 50 does not silently become a no-op that
+        // would read as "still not fixed" on the user's side.
+        for(std::size_t i=0;i<controls.size();++i)
+            if(std::string(controls[i].key)=="coarseness"){
+                const int value=c->visual.values[10];
+                if(value>0&&value<=controls[i].maximum)c->visual.values[i]=value;
+                break;
+            }
+    }
     int mode=0;
     if(!legacy&&!integer(map.value(QStringLiteral("potatoMode")),0,2,&mode))
         return refuse(error,QStringLiteral("Resolution mode must be Native, Light or Strong."));
@@ -99,7 +117,7 @@ bool decodeResolution(const QJsonValue &value,DisplayResolution *out){
 QJsonObject configJson(const ShaderSavedConfiguration &c){
     QJsonObject display;
     if(c.potato!=PotatoMode::Native)display={{QStringLiteral("original"),resolutionJson(c.original)},{QStringLiteral("target"),resolutionJson(c.target)}};
-    return {{QStringLiteral("schema"),QStringLiteral("bsi.shaders.v5")},
+    return {{QStringLiteral("schema"),QStringLiteral("bsi.shaders.v6")},
         {QStringLiteral("values"),QJsonObject::fromVariantMap(configValues(c))},{QStringLiteral("display"),display}};
 }
 QString displayReviewKey(PotatoMode mode,const DisplayResolution &before,const DisplayResolution &target,const ShaderSavedConfiguration &saved){
@@ -116,7 +134,7 @@ bool decodeConfig(const QJsonObject &root,ShaderSavedConfiguration *c,ShaderDisp
     const auto schema=root.value(QStringLiteral("schema")).toString();
     const bool legacy=schema==QLatin1String("bsi.shaders.v1");
     const int version=legacy?1:schema==QLatin1String("bsi.shaders.v2")?2:schema==QLatin1String("bsi.shaders.v3")?3
-        :schema==QLatin1String("bsi.shaders.v4")?4:5;
+        :schema==QLatin1String("bsi.shaders.v4")?4:schema==QLatin1String("bsi.shaders.v5")?5:6;
     const bool journal=root.contains(QStringLiteral("pendingDisplay"));
     if(!knownSchema(schema)||root.size()!=(legacy?2:journal?4:3)
        ||(legacy&&journal)||(!pending&&journal)||!root.value(QStringLiteral("values")).isObject())
