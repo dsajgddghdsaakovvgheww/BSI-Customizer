@@ -44,24 +44,31 @@ if status:
     message = tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     print("::error title=Native shader test failure::" + message, flush=True)
     # ctest's own tail only names the tests. Each failing test's OWN output (the
-    # assertion text, which is what a reader needs) is in Testing/Temporary/
-    # LastTest.log, so publish the matching lines too instead of leaving a bare
-    # "N tests failed out of 47".
-    for folder in ("LastTestsFailed.log",):
-        candidate = os.path.join("Testing", "Temporary", folder)
-        if not os.path.exists(candidate):
-            continue
-        names = [line.split(":")[-1].strip() for line in open(candidate, encoding="utf-8", errors="replace")
-                 if line.strip() and ":" in line]
-        for name in names:
-            print(f"::notice::failed test: {name}", flush=True)
-    log_path = os.path.join("Testing", "Temporary", "LastTest.log")
-    if os.path.exists(log_path):
-        text = open(log_path, encoding="utf-8", errors="replace").read()
+    # assertion text, which is what a reader needs) lives in
+    # <test-dir>/Testing/Temporary/LastTest.log, so publish those lines too.
+    test_dir = "."
+    for index, argument in enumerate(sys.argv):
+        if argument == "--test-dir" and index + 1 < len(sys.argv):
+            test_dir = sys.argv[index + 1]
+        elif argument.startswith("--test-dir="):
+            test_dir = argument.split("=", 1)[1]
+    temporary = os.path.join(test_dir, "Testing", "Temporary")
+    failed_log = os.path.join(temporary, "LastTestsFailed.log")
+    if os.path.exists(failed_log):
+        for line in open(failed_log, encoding="utf-8", errors="replace").read().splitlines():
+            name = line.split(":", 1)[-1].strip()
+            if name:
+                print(f"::notice::failed shader test: {name}", flush=True)
+    detail_log = os.path.join(temporary, "LastTest.log")
+    if os.path.exists(detail_log):
+        text = open(detail_log, encoding="utf-8", errors="replace").read()
         keep = [line for line in text.splitlines()
-                if any(word in line for word in ("FAIL", "require", "Assertion", "assert", "error:", "Error"))]
+                if "FAIL" in line or "require" in line.lower() and "failed" in line.lower()
+                or "Assertion" in line or "error:" in line]
         detail = "\n".join(keep)[-2800:]
         detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
         if detail:
             print("::error title=Native shader test assertion::" + detail, flush=True)
+        else:
+            print(f"::notice::no assertion text found in {detail_log}", flush=True)
 raise SystemExit(status)
