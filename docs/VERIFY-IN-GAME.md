@@ -38,10 +38,24 @@ The status file now carries it:
 and the token is rewritten whenever that counter changes, so it cannot freeze at a
 stale first value.
 
+### Where the file actually is (no console needed)
+
+The startup line `BSI Potato status file: <path>` is written to **stderr**. A Windows
+GUI app has no console, so you normally cannot see it — that is why the path is also
+predictable:
+
+```
+%LOCALAPPDATA%\BSICustomizer\Shaders\<64 hex characters>.json.token
+```
+
+Several instances create several files; the newest one is the live one. Instead of
+hunting for it, run `scripts/Find-PotatoStatus.cmd` (double-click works): it prints the
+newest token, then the verdict. It only reads.
+
 ## 2. One command turns the file into an answer
 
 ```bash
-python scripts/Analyze-PotatoStatus.py --token "<the path the app prints at startup>"
+python scripts/Analyze-PotatoStatus.py --token "<the newest .json.token>"
 ```
 
 ```
