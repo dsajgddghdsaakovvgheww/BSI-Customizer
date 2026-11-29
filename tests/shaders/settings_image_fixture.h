@@ -52,7 +52,7 @@ inline QByteArray fixture(bool dense = false, bool withNativeControls = true, co
     QMap<QString, QByteArray> sources;
     sources.insert(QStringLiteral("plr.qml"), ShaderSettingsFixture::player().toUtf8());
     auto window = ShaderSettingsFixture::window();
-    window.replace(QStringLiteral("//BSI v17"), QStringLiteral("//BSI v21"));
+    window.replace(QStringLiteral("//BSI v17"), QStringLiteral("//BSI v22"));
     sources.insert(QStringLiteral("UiSettingsWindow.qml"), window.toUtf8());
     // Resource-namespace doubles only. Real component loading is separately
     // tested against read-only resources from the four pinned player samples.

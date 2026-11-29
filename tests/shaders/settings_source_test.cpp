@@ -111,7 +111,7 @@ int main(int argc, char **argv)
         const auto flatRepeat = ShaderSettingsSource::prepare(flat.player, flat.window, counts);
         require(flatRepeat.ok && flatRepeat.alreadyApplied && flatRepeat.window == flat.window,
                 QStringLiteral("v21 shader idempotence: ") + flatRepeat.error);
-        glass.replace(QStringLiteral("//BSI v21"), QStringLiteral("//BSI v22"));
+        glass.replace(QStringLiteral("//BSI v21"), QStringLiteral("//BSI v23"));
         require(!ShaderSettingsSource::prepare(player(), glass, counts).ok,
                 QStringLiteral("unknown future Settings designs must not be guessed"));
     }
