@@ -69,12 +69,28 @@ int blockSize(const Img&i){
     }
     return best;
 }
-Img potato(const Img&src,float coarse,float crush,float dither,float grain){
+Img potato(const Img&src,float coarse,float crush,float dither,float grain,bool areaMean=true){
     Img out=src; const float tx=1.f/W, ty=1.f/H;
     for(int y=0;y<H;++y)for(int x=0;x<W;++x){
         float u=(x+.5f)*tx, v=(y+.5f)*ty, c[3]; px(src,u,v,c);
         if(coarse>0.f||crush>0.f||dither>0.f||grain>0.f){
-            if(coarse>0.f){
+            if(coarse>0.f&&areaMean){
+                // 3x3 area mean of the cell, exactly as the shader does it. A single
+                // point sample (the old behaviour) is NOT a mean: it keeps the noise
+                // of one arbitrary source pixel and makes a speckled mosaic.
+                float edge=(std::max)(1.f,std::floor(1.f+coarse*coarse*23.f+.5f));
+                float base_u=std::floor(u/(edge*tx))*edge*tx;
+                float base_v=std::floor(v/(edge*ty))*edge*ty;
+                float acc[3]={0.f,0.f,0.f};
+                for(int by=0;by<3;++by)for(int bx=0;bx<3;++bx){
+                    float t[3];
+                    px(src,base_u+((bx+.5f)/3.f)*edge*tx,base_v+((by+.5f)/3.f)*edge*ty,t);
+                    for(int k=0;k<3;++k)acc[k]+=t[k];
+                }
+                for(int k=0;k<3;++k)c[k]=acc[k]/9.f;
+            } else if(coarse>0.f){
+                // The shipped v4.1.10 behaviour, kept ONLY so the test can measure what
+                // was wrong with it. Never enabled by the shipped presets.
                 float edge=(std::max)(1.f,std::floor(1.f+coarse*coarse*23.f+.5f));
                 float cu=(std::floor(u/(edge*tx))+.5f)*edge*tx;
                 float cv=(std::floor(v/(edge*ty))+.5f)*edge*ty;
@@ -140,6 +156,32 @@ double flatBlockFraction(const Img &i, int block) {
     }
     return total ? double(flat) / total : 0.;
 }
+// SPECKLE: the mean |difference| between neighbouring blocks. This is the number
+// that distinguishes "coarse picture" from "noisy mosaic" — the two failure modes
+// feel completely different but both have big block sizes.
+//   point sample per block: adjacent blocks land on unrelated source pixels, so
+//     this is large (it is literally per-block noise).
+//   area mean per block: adjacent blocks differ only by the real gradient of the
+//     scene, so this is much smaller.
+// Measured on the same frame, so the two are directly comparable.
+double speckle(const Img &i, int block) {
+    double total = 0; int pairs = 0;
+    for (int by = 0; by + block <= H; by += block) for (int bx = 0; bx + block <= W; bx += block) {
+        const int mx = bx + block / 2, my = by + block / 2;
+        const float *a = &i.p[(my * W + mx) * 3];
+        if (bx + 2 * block <= W) {
+            const float *b = &i.p[(my * W + mx + block) * 3];
+            for (int k = 0; k < 3; ++k) total += std::abs(a[k] - b[k]);
+            ++pairs;
+        }
+        if (by + 2 * block <= H) {
+            const float *b = &i.p[((my + block) * W + mx) * 3];
+            for (int k = 0; k < 3; ++k) total += std::abs(a[k] - b[k]);
+            ++pairs;
+        }
+    }
+    return pairs ? total / (pairs * 3.0) : 0.;
+}
 // How many distinct quantised colours the frame contains: this is what "crushed
 // palette" means, and it must fall as Colour crush rises.
 int distinct(const Img &i) {
@@ -197,6 +239,23 @@ int main() {
         std::printf("FAIL: the block edge must be one shared value used by every potato pass\n");
         return 17;
     }
+    // The block pass must be an AREA MEAN of 3x3 taps, not a single point sample.
+    // A point sample per block is the v4.1.10 defect: every block keeps the noise of
+    // the one pixel it landed on, so the frame reads as static over a grid. There is
+    // no way to assert "looks right", but the tap loop is a shape that either exists
+    // or does not, and its absence is precisely the shipped bug.
+    if (body.find("boxp+=pixel(floor(uv/potatoCell)*potatoCell+o*potatoCell)") == std::string::npos ||
+        body.find("c=boxp/9.") == std::string::npos) {
+        std::printf("FAIL: the block pass is not a 3x3 area mean (a point sample gives a speckled mosaic)\n");
+        return 20;
+    }
+    // ...and the taps must be spread over the CELL, never a fixed number of texels:
+    // a fixed offset collapses to the cell centre at small block sizes, which silently
+    // restores the point sample for every preset below the maximum.
+    if (body.find("vec2 o=(vec2(float(bx),float(by))+.5)/3.") == std::string::npos) {
+        std::printf("FAIL: the box taps are not distributed over the whole cell\n");
+        return 21;
+    }
     // max() must not take a multi-component constructor as its first argument: after the
     // float-literal rewrite that changes the argument count and DirectX refuses to
     // compile the shader (X3014).
@@ -237,6 +296,17 @@ int main() {
     const Img g1 = potato(src, 0, 0, 0, .8f), g2 = potato(src, 0, 0, 0, .8f);
     if (g1.p != g2.p) { std::printf("FAIL: grain is not deterministic\n"); return 11; }
     if (g1.p == src.p) { std::printf("FAIL: grain did nothing\n"); return 12; }
+
+    // The v4.1.10 defect, measured: a point sample per block gives a mosaic that is
+    // perfectly flat BUT has wildly disagreeing neighbours. The area mean must be
+    // substantially quieter at the same block size, or we have not fixed anything.
+    const double specklePoint = speckle(potato(src, .70f, 0.f, 0.f, 0.f, false), 12);
+    const double speckleMean  = speckle(potato(src, .70f, 0.f, 0.f, 0.f, true), 12);
+    if (speckleMean >= specklePoint * .80) {
+        std::printf("FAIL: the area mean is no quieter than a point sample (%.4f vs %.4f) — "
+                    "this is still a speckled mosaic\n", speckleMean, specklePoint);
+        return 22;
+    }
 
     // The whole point: blocks must be FLAT. A blur cannot produce a constant block,
     // which is exactly what made the old Smoothness lever read as a blur.

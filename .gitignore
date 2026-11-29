@@ -30,3 +30,7 @@ __pycache__/
 
 # Downloaded third-party research payloads (analysis only, never shipped/executed)
 google_drive/
+
+# Potato look-analysis scratch: downloaded reference frames and rendered comparisons
+image-search/
+potato-analysis/*.png

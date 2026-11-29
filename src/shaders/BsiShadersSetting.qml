@@ -242,18 +242,23 @@ Rectangle {
             next.saturation = 16; next.contrast = 10; next.hdr = 12
             next.sharpen = 24; next.fxaa = 20; next.bloom = 6
         } else if (index === 5) {
-            // "Potato graphic": chunky pixels, light palette loss, almost no dither.
-            // Dither is left at 0 on purpose — ordered dither is itself a grid, and on
-            // top of 8 px blocks it reads as noise over a mosaic. The first version of
-            // this preset shipped 55/45/30/20 and was reported as "totally pixelated
-            // blur", which is exactly what a mosaic plus per-block noise looks like.
-            next.coarseness = 40; next.colordepth = 35
-            next.dither = 0; next.grain = 8
+            // "Potato graphic": chunky flat blocks, moderate palette loss, NO dither
+            // and NO grain. Dither and grain are deliberately zero: they are what
+            // made the first two attempts read as "pixelated blur" (v4.1.9 put them on
+            // the pixel grid, v4.1.10 on the block grid — either way they add noise
+            // on top of a mosaic). The block size is what carries the look now.
+            // Coarseness 70 is a 12 px edge: the reference DLL crushes texture
+            // resolution by a fixed factor, so its blocks stay visible at 1080p; a
+            // 5 px edge (the old 40) did not.
+            next.coarseness = 70; next.colordepth = 55
+            next.dither = 0; next.grain = 0
         } else if (index === 6) {
-            // "Low-end preset": closer to what a shipped game's own lowest setting does
-            // — more colour loss, smaller blocks, real grain, still a flat tile look.
-            next.coarseness = 28; next.colordepth = 60
-            next.dither = 12; next.grain = 18
+            // "Low-end preset": closer to a shipped game's own lowest setting — more
+            // colour loss, smaller blocks, and the block-space dither/grain that give
+            // a cheap renderer its texture. Both are per-BLOCK, so they vary tile to
+            // tile without putting pixel noise inside a tile.
+            next.coarseness = 55; next.colordepth = 62
+            next.dither = 35; next.grain = 12
         }
         return next
     }

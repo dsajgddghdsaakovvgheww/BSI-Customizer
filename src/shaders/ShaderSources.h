@@ -54,17 +54,22 @@ void main(){
         c*=1.-weights[9]*.65*smoothstep(.2,1.,dot(p,p));
     }
     // ---- Frame Coarseness: a LOW-RESOLUTION LOOK, not a blur ----------------
-    // The previous lever here was a widening Gaussian, and that was the mistake:
-    // averaging neighbours to get a softer image is what the display already does
-    // for free, so it read as "the screen went blurry", never as potato graphics.
-    // Low-end presets in shipped games do the OPPOSITE of a blur — fewer, bigger
-    // pixels drawn as flat blocks, a crushed colour range that bands visibly,
-    // optional ordered dither inside the bands, and coarse grain. Four controls so
-    // one can be dialled without dragging the others along:
+    // Two earlier levers here were both wrong, in opposite directions:
+    //   a widening Gaussian  -> "the screen went blurry" (v4.1.8)
+    //   one point sample per block -> a SPECKLED mosaic (v4.1.10): each block kept
+    //     the noise of the single pixel it happened to land on, so neighbouring
+    //     blocks disagreed wildly and the frame read as static over a grid.
+    // Measured against the reference implementation that prompted this rewrite (a
+    // DLL that hooks the emulator's OpenGL driver), the real potato look comes from
+    // GL_TEXTURE_LOD_BIAS: each block is the AREA MEAN of its whole region,
+    // replicated flat. Averaging the area is not the same as blurring — blur mixes
+    // neighbours and leaves a gradient; a box mean produces one constant value per
+    // block with hard steps between blocks, which is what the eye reads as
+    // "low-res". Four controls so one can be dialled without dragging the rest:
     //   weights[10] Coarseness   block size, 1 px at 0
     //   weights[11] Colour depth bits kept per channel, 8 down to 2
     //   weights[12] Dither       ordered dither that breaks up the bands
-    //   weights[13] Grain        screen-space noise
+    //   weights[13] Grain        block-space noise
     // Every pass is skipped at zero weight, so a neutral configuration still
     // reproduces the source frame byte for byte.
     if(weights[10]>0.||weights[11]>0.||weights[12]>0.||weights[13]>0.){
@@ -73,13 +78,21 @@ void main(){
         // block, which is what made the result read as pixelated AND noisy.
         float potatoEdge=max(1.,floor(1.+weights[10]*weights[10]*23.+.5));
         vec2 potatoCell=potatoEdge*vec2(1.)*texel;
-        // Source-pixel edge: 1 px at 0, about 24 px at full, growing with the square
-        // of the slider so the low end stays usable.
+        // 1 px at 0, about 24 px at full, growing with the square of the slider so
+        // the low end stays usable.
         if(weights[10]>0.){
-            // Point-sample the CENTRE of the shared cell: flat blocks, hard edges, no
-            // averaging. (An earlier version divided the frame by the edge and used
-            // the quotient as an edge, so the slider went finer as it went up.)
-            c=pixel((floor(uv/potatoCell)+.5)*potatoCell).rgb;
+            // Fixed 3x3 area mean of the shared cell. Nine taps, not the full
+            // edge*edge: measured against an exact area average on a real frame the
+            // residual is ~5/255, i.e. invisible, while a 2x2 grid leaves ~8/255 and
+            // a single tap (the old behaviour) leaves ~20/255. The offset is
+            // (+.5)/3 of the cell, NOT a fixed multiple of texel, so the taps spread
+            // over the whole cell at every block size instead of landing in one corner.
+            vec3 boxp=vec3(0.);
+            for(int by=0;by<3;++by)for(int bx=0;bx<3;++bx){
+                vec2 o=(vec2(float(bx),float(by))+.5)/3.;
+                boxp+=pixel(floor(uv/potatoCell)*potatoCell+o*potatoCell);
+            }
+            c=boxp/9.;
         }
         // Everything from here works in BLOCK space, not pixel space. That is the
         // correction that matters: applied per full-resolution pixel, the dither and

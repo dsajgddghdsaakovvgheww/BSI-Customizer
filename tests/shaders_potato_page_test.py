@@ -113,8 +113,17 @@ def main():
 
     # The presets live in the page's real JS, so their VALUES are part of the contract:
     # a preset that drifts back to a mosaic-plus-noise mix is the defect the user
-    # reported ("totally pixelated blur"). Dither is the trap — ordered dither is itself
-    # a grid, so a high value over big blocks reads as noise on top of a mosaic.
+    # reported ("totally pixelated blur").
+    #
+    # The guard used to cap coarseness at 45 and dither at 20, on the reasoning that
+    # big blocks plus dither reads as noise on a mosaic. That was true while the block
+    # pass was a single POINT SAMPLE per block (v4.1.10) — every block carried one
+    # pixel's noise, so dither and large blocks compounded it. The block pass is now a
+    # 3x3 AREA MEAN, which is a flat tile carrying the average colour of its region;
+    # large blocks are exactly what makes the look read as low-resolution instead of
+    # undersampled. Capping coarseness now works against the look, so the guard tests
+    # the property instead of a number: the DEFAULT preset must not add noise on top
+    # of its blocks, because that is the failure the user reported twice.
     assert dict(re.findall(r"next\.(coarseness|colordepth|dither|grain) = (\d+)", source)), \
         "the potato presets must set the four potato passes"
     for mode in ("Potato graphic", "Low-end preset"):
@@ -126,11 +135,20 @@ def main():
         r"next\.coarseness = (\d+); next\.colordepth = (\d+)\s*\n\s*"
         r"next\.dither = (\d+); next\.grain = (\d+)", source)
     assert blocks, "each potato preset must set all four passes on contiguous lines"
-    for coarseness, colordepth, dither, grain in blocks:
-        assert int(dither) <= 20, ("a preset with dither above 20 over large blocks reads as "
-                                   "noise on a mosaic; lower the dither or the block size")
-        assert int(coarseness) <= 45, ("large blocks plus dither is the reported defect; keep "
-                                       "preset coarseness moderate and let people raise it")
+    assert len(blocks) == 2, f"expected the two potato presets, found {len(blocks)}"
+    # "Potato graphic" is the one the user is shown first and the one that was
+    # rejected twice for being noisy: it must be PURE blocks.
+    graphic, lowend = blocks[0], blocks[1]
+    assert graphic[2] == "0" and graphic[3] == "0", (
+        "the Potato graphic preset must leave dither and grain at 0: additive noise on "
+        "top of flat blocks is the 'pixelated blur' the user reported")
+    assert int(graphic[0]) >= 55, (
+        "the Potato graphic preset needs blocks big enough to read as low-resolution at "
+        "1080p; below 55 the edge is under 8 px and it looks undersampled, not potato")
+    # The low-end preset is allowed noise, but only in addition to real blocks.
+    assert int(lowend[0]) >= 45, "the low-end preset must also use real blocks"
+    assert int(lowend[1]) >= int(graphic[1]), (
+        "the low-end preset must crush more colour than the normal potato preset")
     print("LIMIT: source contract only; Qt behaviour, GPU pixels and the installed player "
           "are covered by the separate shader tests")
     return 0
