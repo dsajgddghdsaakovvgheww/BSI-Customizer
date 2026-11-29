@@ -128,7 +128,7 @@ Plan prepare(const QByteArray &image, bool enabled)
         // restyle native button layers/slider handles. v21 keeps the complete
         // shell/page/footer flat and opaque, with selected-tab-only glass and a
         // hard Loader boundary. Older overlays must remain removable below.
-        if (!window.contains(QLatin1String("//BSI v21"))) {
+        if (!window.contains(QLatin1String("//BSI v22"))) {
             plan.error = QStringLiteral("Update the rebuilt Settings panel before installing or updating Shaders. The current design uses the opaque native theme, selected-tab-only glass and isolated stock page/control materials. No file was changed.");
             return plan;
         }
