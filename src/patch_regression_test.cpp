@@ -3728,7 +3728,7 @@ Timer{interval:160;running:a.Window.window&&a.Window.window.visible;repeat:true;
             const QString updatedAbout = linkedResourceText(updated, QStringLiteral("PlrAboutSetting.qml"));
             check(update.value(QStringLiteral("ok")).toBool()
                       && ShaderSettingsSource::hasWindow(updatedWindow)
-                      && updatedWindow.contains(QStringLiteral("//BSI v21"))
+                      && updatedWindow.contains(QStringLiteral("//BSI v22"))
                       && !updatedWindow.contains(QStringLiteral("//BSI v20"))
                       && updatedAbout.contains(QStringLiteral("o.opacity===.2?v:null"))
                       && updatedAbout.contains(QStringLiteral("GradientStop{position:0;color:Qt.lighter(c,1.7)}"))
@@ -6191,84 +6191,25 @@ Window {
                     if (file.name.compare(QLatin1String("UiSettingsWindow.qml"), Qt::CaseInsensitive) == 0)
                         rebuiltWindow = QString::fromUtf8(QtResources::readFile(panelImage, file));
                 }
-                check(rebuiltWindow.contains(QStringLiteral("BSI v21"))
+                check(rebuiltWindow.contains(QStringLiteral("BSI v22"))
                           && !rebuiltWindow.contains(QStringLiteral("property var bHidden"))
-                          // The About page publishes the icon map into
-                          // bIcons, so the shell has to declare it or that
-                          // assignment silently throws and no icon is drawn.
+                          // The About page publishes the icon map into bIcons,
+                          // so the shell has to declare it or no icon is drawn.
                           && rebuiltWindow.contains(QStringLiteral("property var bIcons:({})"))
-                          // The rebuilt shell paints with the player's own palette
-                          // (the same UiTheme.colors the stock window uses) instead
-                          // of a colour baked into the patch, so it keeps following
-                          // whatever theme the emulator currently has.
-                          && rebuiltWindow.contains(QStringLiteral("Rectangle{id:r;property var c:UiTheme.colors;anchors.fill:parent;radius:14;color:r.c.primary80"))
-                          && rebuiltWindow.contains(QStringLiteral("color:r.c.primary10"))
+                          // Standalone VOID shell: fixed dark background and accent.
+                          && rebuiltWindow.contains(QStringLiteral("radius:8;color:'#18181f'"))
+                          && rebuiltWindow.contains(QStringLiteral("color:'#d8faec'"))
                           && !rebuiltWindow.contains(QStringLiteral("#0d0f14"))
-                          // Retain the exact page/footer geometry while backing
-                          // transparent native pages with an opaque, flat
-                          // theme-colored Rectangle, not the old empty Item.
-                          && rebuiltWindow.contains(QStringLiteral("Rectangle{color:r.color;width:Math.min(r.width-48,568);x:(r.width-width)/2;height:r.height-118"))
-                          && !rebuiltWindow.contains(QStringLiteral("Item{width:Math.min(r.width-48,568);x:(r.width-width)/2;height:r.height-118"))
-                          // Own the real label and measure its actual themed
-                          // font. The stock button's private label is left-aligned;
-                          // app-font metrics did not match its themed font either.
-                          && !rebuiltWindow.contains(QStringLiteral("UiSettingsButton{"))
-                          && rebuiltWindow.contains(QStringLiteral("Text{id:t;text:modelData.pButtonText;font:h.font;"))
-                          && rebuiltWindow.contains(QStringLiteral("font:UiTheme.fonts.bodyLarge"))
-                          && rebuiltWindow.contains(QStringLiteral("TextMetrics{id:m;text:t.text;font:h.font}"))
-                          // Centre the ink, including non-zero glyph bearings,
-                          // with 11 px of padding per side and one 4 px gap.
-                          && rebuiltWindow.contains(QStringLiteral("x:11-m.boundingRect.x"))
-                          && rebuiltWindow.contains(QStringLiteral("width:c===''?-4:m.boundingRect.width+22;height:44"))
-                          && rebuiltWindow.contains(QStringLiteral("MouseArea{anchors.fill:parent;onPressed:iSettingsWindow.startSystemMove()}"))
-                          && rebuiltWindow.contains(QStringLiteral("visible:modelData.pShowRedDot"))
-                          && rebuiltWindow.contains(QStringLiteral("anchors.centerIn:parent"))
-                          // The strip is as wide as its own tabs, clamped to the
-                          // shell gutter, and centred under the title.
-                          && rebuiltWindow.contains(QStringLiteral("ListView{width:Math.max(0,Math.min(contentWidth,r.width-48))"))
-                          && rebuiltWindow.contains(QStringLiteral("orientation:Qt.Horizontal;model:pSettingsItems.pSettingElements"))
+                          // Vertical rail on the left: a top-to-bottom ListView,
+                          // with the page area to its right.
+                          && rebuiltWindow.contains(QStringLiteral("ListView{x:16;y:72;width:192"))
+                          && rebuiltWindow.contains(QStringLiteral("orientation:Qt.Vertical;model:pSettingsItems.pSettingElements"))
+                          && !rebuiltWindow.contains(QStringLiteral("orientation:Qt.Horizontal"))
+                          && rebuiltWindow.contains(QStringLiteral("Rectangle{color:r.color;x:224;y:56"))
                           && rebuiltWindow.contains(QStringLiteral("item.anchors.fill=item.parent"))
-                          // The content-sized row is centred with at least 24 px
-                          // gutters; long/translated rows scroll within that inset.
-                          && rebuiltWindow.contains(QStringLiteral("ListView{width:Math.max(0,Math.min(contentWidth,r.width-48));height:44"))
-                          // The width clamp bounds the strip, but at small window
-                          // sizes the tabs inside it still painted past the
-                          // rounded edge until the strip itself clipped.
-                          && rebuiltWindow.contains(QStringLiteral("clip:true;orientation:Qt.Horizontal"))
-                          // Labels sit above their icons; file-backed runtime
-                          // PNGs already have a bounded 54 px source resolution.
-                          && rebuiltWindow.contains(QStringLiteral("y:c?0:22-height/2"))
-                          && rebuiltWindow.contains(QStringLiteral("ToolButton{width:18;height:18;x:parent.width/2-9;y:24;enabled:false;padding:0;background:null;icon{width:18;height:18;color:index==pCurrentTabIndex?t.color:'transparent';source:c||''}}"))
-                          // A hidden tab must not paint its label over the tabs
-                          // beside it: zeroing its width closed the slot but the
-                          // button inside kept drawing its text on top of the
-                          // neighbours, which is the smeared "Customise" and
-                          // "Advanced" seen in the window.
-                          && rebuiltWindow.contains(QStringLiteral("delegate:MouseArea{hoverEnabled:true;visible:c!=='';property var c:"))
-                          // Tabs are laid out label-sized with one spacing
-                          // value for the whole strip: equal-width slots made
-                          // long neighbours ("Game settings" / "Devices")
-                          // collide while short labels floated in dead space.
-                          && rebuiltWindow.contains(QStringLiteral(";spacing:4"))
-                          // Native pages stay flat. Only the selected tab gets
-                          // glass; retain the stock flat hover tint/icon behavior.
-                          && rebuiltWindow.contains(QStringLiteral("radius:6;color:t.color;opacity:index==pCurrentTabIndex?.2:parent.containsMouse?.1:0"))
-                          && rebuiltWindow.contains(QStringLiteral("border.color:index==pCurrentTabIndex?t.color:'transparent';color:'transparent'"))
-                          && !rebuiltWindow.contains(QStringLiteral("visible:s"))
-                          && rebuiltWindow.contains(QStringLiteral("StackLayout{anchors.fill:parent;currentIndex:pCurrentTabIndex;anchors.topMargin:12"))
-                          && rebuiltWindow.contains(QStringLiteral("delegate:Loader{"))
-                          && rebuiltWindow.contains(QStringLiteral("modelData.pComponentObj=item"))
-                          && rebuiltWindow.contains(QStringLiteral("onClicked:{fChangeSelectedSetting(index);forceActiveFocus()}"))
-                          && rebuiltWindow.contains(QStringLiteral("onVisibleChanged:if(visible&&transientParent)"))
-                          && rebuiltWindow.contains(QStringLiteral("var t=transientParent"))
-                          && rebuiltWindow.contains(QStringLiteral("width=Math.min(t.width*.96,780)"))
-                          && rebuiltWindow.contains(QStringLiteral("height=Math.min(t.height*.94,500)"))
-                          && rebuiltWindow.contains(QStringLiteral("x=(t.width-width)/2+t.x"))
-                          && rebuiltWindow.contains(QStringLiteral("y=(t.height-height)/2+t.y"))
-                          && rebuiltWindow.contains(QStringLiteral("iSettingsWindow.startSystemMove()"))
-                          && rebuiltWindow.contains(QStringLiteral("asset:'CloseIcon'")),
-                      QStringLiteral("the rebuilt %1 Settings panel trims the marked side space, stays wide and tints selected tabs/icons while preserving native pages, selection, dragging, and close behavior")
-                          .arg(QFileInfo(input).fileName()));
+                          && rebuiltWindow.contains(QStringLiteral("Text{id:t;text:modelData.pButtonText;font:h.font;x:40"))
+                          && rebuiltWindow.contains(QStringLiteral("visible:modelData.pShowRedDot"))
+                          && rebuiltWindow.contains(QStringLiteral("MouseArea{x:0;y:0;width:r.width;height:56;onPressed:iSettingsWindow.startSystemMove()}")))
                 // Still only an in-memory plan, not deployment/player proof.
                 // Bounded lossless packing now fits the four pinned references:
                 // these tests must require a fit, not accept a safe refusal as
@@ -6396,8 +6337,8 @@ Window {
                             updatedAbout = EmbeddedResources::decodeText(EmbeddedResources::readEntry(panelCopy, entry.entryOff, entry.flags, 8 * 1024 * 1024));
                     }
                     check(updatedWindow.contains(QStringLiteral("property var bIcons:({})"))
-                              && updatedWindow.contains(QStringLiteral("width:c===''?-4:"))
-                              && updatedWindow.contains(QStringLiteral("clip:true;orientation:Qt.Horizontal"))
+                              && updatedWindow.contains(QStringLiteral("height:c===''?-4:40"))
+                              && updatedWindow.contains(QStringLiteral("orientation:Qt.Vertical"))
                               && !updatedAbout.contains(QStringLiteral("property var bsiHiddenTabs:"))
                               && (hiddenTabId.isEmpty() || updatedAbout.contains(hiddenTabKey))
                               // Unticking a tab used to change nothing after a

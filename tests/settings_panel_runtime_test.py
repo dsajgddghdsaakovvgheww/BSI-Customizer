@@ -66,7 +66,7 @@ match = re.search(
 )
 assert match, "Could not find the generated Settings-window QML template"
 replacement = match.group(1)
-assert "BSI v21" in replacement
+assert "BSI v22" in replacement
 assert "pSettingsItems.pSettingElements" in replacement
 # The About page publishes the hidden-tab list and the icon map to the shell.
 # It must find that shell by walking up: counting parents landed on the window
@@ -102,10 +102,10 @@ assert "#0d0f14" not in replacement and 'color:"white"' not in replacement, \
 assert 'color:"' not in replacement, "no literal colours may be baked into the shell"
 assert "MouseArea{anchors.fill:parent;onPressed:iSettingsWindow.startSystemMove()}" in replacement, \
     "the whole header band must drag the window"
-assert "anchors.centerIn:parent" in replacement, \
-    "the title must be centred in the header band"
-assert "ListView{width:Math.max(0,Math.min(contentWidth,r.width-48));height:44" in replacement
-assert "orientation:Qt.Horizontal;model:pSettingsItems.pSettingElements" in replacement
+assert "x:24;y:18" in replacement, \
+    "the title must sit at the top-left of the header band"
+assert "ListView{x:16;y:72;width:192" in replacement
+assert "orientation:Qt.Vertical;model:pSettingsItems.pSettingElements" in replacement
 # The strip spans the shell with a symmetric 24 px inset so the first and last
 # tabs sit equally far from the window edge.
 assert "x:(r.width-width)/2" in replacement, \
@@ -162,13 +162,13 @@ assert "hiddenTabs = keys.keys();" in cpp, \
 assert "UiSettingsButton{" not in replacement, \
     "the stock tab button's private label is left aligned"
 assert "Text{id:t;text:modelData.pButtonText;font:h.font;" in replacement
-assert "font:UiTheme.fonts.bodyLarge;anchors.centerIn:parent" in replacement
-assert "TextMetrics{id:m;text:t.text;font:h.font}" in replacement, \
-    "width and bearing must use the actual label's font and text"
-assert "width:c===''?-4:m.boundingRect.width+22;height:44" in replacement, \
-    "each hit target must fit its own label plus 11 px on each side"
-assert "x:11-m.boundingRect.x" in replacement, \
-    "cancel glyph bearings so the label's ink, not just its Text box, is centred"
+assert "font:UiTheme.fonts.bodyLarge;x:24;y:18" in replacement
+assert "font:h.font;x:40" in replacement, \
+    "labels use the title font and sit beside their icons"
+assert "width:192;height:c===''?-4:40" in replacement, \
+    "each vertical tab is a full-width 40 px hit target, hidden tabs collapse"
+assert "x:12;y:11" in replacement, \
+    "the tab icon sits at a fixed inset inside its row"
 assert "advanceWidth(" not in replacement
 assert ";spacing:4" in replacement, \
     "all hit-target gaps must be exactly 4 px (all label gaps exactly 26 px)"

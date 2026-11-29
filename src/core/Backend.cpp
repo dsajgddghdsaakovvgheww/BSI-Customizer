@@ -214,7 +214,11 @@ bool Backend::actionsLocked() const
     // No AuthManager attached (tests, scripts) -> ungated. With one attached,
     // the Discord sign-in must be verified first - same authority rule as
     // FalcoForge's Core::needsPaidAccess.
+#ifdef BSI_NO_SIGNIN
+    return m_busy;
+#else
     return m_busy || (m_auth && !m_auth->isAuthorized());
+#endif
 }
 
 QVariantMap Backend::lockedMap() const

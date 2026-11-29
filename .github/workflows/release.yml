@@ -33,6 +33,10 @@ on:
         description: 'Publish a direct EXE download in Releases (otherwise build + self-test only)'
         type: boolean
         default: false
+      standalone_no_signin:
+        description: 'Standalone build: no sign-in gate and no embedded Discord policy'
+        type: boolean
+        default: false
       prerelease:
         description: 'Mark a newly created release as a pre-release'
         type: boolean
@@ -190,7 +194,7 @@ jobs:
           # Whole auth.json to bake into the released EXE; the release build
           # fails closed if this secret is missing and locks out runtime overrides.
           ZLP_AUTH_JSON: ${{ secrets.ZLP_AUTH_JSON || secrets.BSIC_AUTH_JSON }}
-        run: cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DBSI_TEST_QT5_REFERENCE=ON -DBSI_BUILD_PORTABLE=ON -DBSI_REQUIRE_EMBEDDED_AUTH=ON -DBSI_CHROMIUM_UI=OFF -DBSI_REQUIRE_SHADER_BUNDLE=ON "-DBSI_SHADER_BUNDLE_DIR=$env:RUNNER_TEMP/bsi-shader-payloads"
+        run: cmake -S . -B build -A x64 -DCMAKE_BUILD_TYPE=Release -DBSI_TEST_QT5_REFERENCE=ON -DBSI_BUILD_PORTABLE=ON -DBSI_REQUIRE_EMBEDDED_AUTH=${{ inputs.standalone_no_signin && 'OFF' || 'ON' }} -DBSI_STANDALONE_NO_SIGNIN=${{ inputs.standalone_no_signin && 'ON' || 'OFF' }} -DBSI_CHROMIUM_UI=OFF -DBSI_REQUIRE_SHADER_BUNDLE=ON "-DBSI_SHADER_BUNDLE_DIR=$env:RUNNER_TEMP/bsi-shader-payloads"
 
       # Also bundles the runtime and runs the portable-EXE smoke tests.
       #

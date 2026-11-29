@@ -242,6 +242,13 @@ target_include_directories(BSICustomizer PRIVATE src)
 # this embed and treat it as authoritative, so a local auth.json or environment
 # override cannot replace the role policy. Development builds may omit it.
 # ---------------------------------------------------------------------------
+# Standalone build: no sign-in gate and no embedded Discord policy. Every
+# action is enabled without a login; the release workflow sets this for the
+# standalone EXE only.
+option(BSI_STANDALONE_NO_SIGNIN "Build a standalone EXE with no sign-in gate" OFF)
+if(BSI_STANDALONE_NO_SIGNIN)
+    add_compile_definitions(BSI_NO_SIGNIN=1)
+endif()
 option(BSI_REQUIRE_EMBEDDED_AUTH
     "Fail closed unless Discord authorization config is embedded in this build" OFF)
 set(BSI_AUTH_EMBED_DIR "${CMAKE_BINARY_DIR}/generated")

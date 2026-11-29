@@ -57,7 +57,8 @@ const QString kWindowDesignMarkerV17 = QStringLiteral("BSI v17");
 const QString kWindowDesignMarkerV18 = QStringLiteral("BSI v18");
 const QString kWindowDesignMarkerV19 = QStringLiteral("BSI v19");
 const QString kWindowDesignMarkerV20 = QStringLiteral("BSI v20");
-const QString kWindowDesignMarker = QStringLiteral("BSI v21");
+const QString kWindowDesignMarkerV21 = QStringLiteral("BSI v21");
+const QString kWindowDesignMarker = QStringLiteral("BSI v22");
 const QString kAboutMarker = QStringLiteral("BSI CUSTOMIZER: redesigned About page v1");
 const QString kSchema = QStringLiteral("bsi.settings-panel.recovery");
 const QString kWindowLeaf = QStringLiteral("UiSettingsWindow.qml");
@@ -633,16 +634,17 @@ QString buildWindow(const QString &stock)
     // Keep the template small, but the *whole* compressed Window (including
     // native callbacks, copyright header and geometry helper) must fit the slot.
     // Template length alone cannot predict that compression budget.
-    QString replacement = QStringLiteral(R"QML(UiShadowContainer{//BSI v21
+    QString replacement = QStringLiteral(R"QML(UiShadowContainer{//BSI v22
 id:iSettingsWindowShadowContainer;anchors.fill:parent
 property var bIcons:({})
-Rectangle{id:r;property var c:UiTheme.colors;anchors.fill:parent;radius:14;color:r.c.primary80
-Column{Item{width:r.width;height:56
-MouseArea{anchors.fill:parent;onPressed:iSettingsWindow.startSystemMove()}Text{id:h;text:qsTr('Settings');color:r.c.primary10;font:UiTheme.fonts.bodyLarge;anchors.centerIn:parent}UiImageButton{asset:'CloseIcon';x:r.width-32;y:12;onClicked:iSettingsWindow.close()}}ListView{width:Math.max(0,Math.min(contentWidth,r.width-48));height:44;x:(r.width-width)/2;clip:true;orientation:Qt.Horizontal;model:pSettingsItems.pSettingElements;spacing:4
-delegate:MouseArea{hoverEnabled:true;visible:c!=='';property var c:iSettingsWindowShadowContainer.bIcons[index];width:c===''?-4:m.boundingRect.width+22;height:44;onClicked:{fChangeSelectedSetting(index);forceActiveFocus()}
-Rectangle{anchors.fill:parent;radius:6;color:t.color;opacity:index==pCurrentTabIndex?.2:parent.containsMouse?.1:0}Rectangle{anchors.fill:parent;radius:6;border.color:index==pCurrentTabIndex?t.color:'transparent';color:'transparent'}Text{id:t;text:modelData.pButtonText;font:h.font;x:11-m.boundingRect.x;y:c?0:22-height/2;color:r.c[index==pCurrentTabIndex?'subWindowHeaderClick':'primary20']}TextMetrics{id:m;text:t.text;font:h.font}Rectangle{visible:modelData.pShowRedDot;x:parent.width-8;y:t.y+6;width:6;height:6;radius:3;color:r.c.dangerNormal}ToolButton{width:18;height:18;x:parent.width/2-9;y:24;enabled:false;padding:0;background:null;icon{width:18;height:18;color:index==pCurrentTabIndex?t.color:'transparent';source:c||''}}}}Rectangle{color:r.color;width:Math.min(r.width-48,568);x:(r.width-width)/2;height:r.height-118
+Rectangle{id:r;property var c:UiTheme.colors;anchors.fill:parent;radius:8;color:'#18181f'
+MouseArea{x:0;y:0;width:r.width;height:56;onPressed:iSettingsWindow.startSystemMove()}Text{id:h;text:qsTr('Settings');color:'#d8faec';font:UiTheme.fonts.bodyLarge;x:24;y:18}UiImageButton{asset:'CloseIcon';x:r.width-32;y:12;onClicked:iSettingsWindow.close()}
+ListView{x:16;y:72;width:192;height:Math.max(0,r.height-88);clip:true;orientation:Qt.Vertical;model:pSettingsItems.pSettingElements;spacing:4
+delegate:MouseArea{hoverEnabled:true;visible:c!=='';property var c:iSettingsWindowShadowContainer.bIcons[index];width:192;height:c===''?-4:40;onClicked:{fChangeSelectedSetting(index);forceActiveFocus()}
+Rectangle{anchors.fill:parent;radius:4;color:t.color;opacity:index==pCurrentTabIndex?.2:parent.containsMouse?.1:0}Rectangle{anchors.fill:parent;radius:4;border.color:index==pCurrentTabIndex?t.color:'transparent';color:'transparent'}ToolButton{width:18;height:18;x:12;y:11;enabled:false;padding:0;background:null;icon{width:18;height:18;color:index==pCurrentTabIndex?t.color:'transparent';source:c||''}}Text{id:t;text:modelData.pButtonText;font:h.font;x:40;anchors.verticalCenter:parent.verticalCenter;color:index==pCurrentTabIndex?'#d8faec':'#b1acbb'}Rectangle{visible:modelData.pShowRedDot;x:parent.width-14;y:17;width:6;height:6;radius:3;color:r.c.dangerNormal}}}
+Rectangle{color:r.color;x:224;y:56;width:Math.max(0,r.width-240);height:Math.max(0,r.height-72)
 StackLayout{anchors.fill:parent;currentIndex:pCurrentTabIndex;anchors.topMargin:12
-Repeater{model:pSettingsItems.pSettingElements;delegate:Loader{Component.onCompleted:setSource(modelData.pQmlSource,modelData.pComponentArgs||{});onLoaded:{item.anchors.fill=item.parent;modelData.pComponentObj=item;item.fOnQmlLoaded&&item.fOnQmlLoaded()}}}}}}}}
+Repeater{model:pSettingsItems.pSettingElements;delegate:Loader{Component.onCompleted:setSource(modelData.pQmlSource,modelData.pComponentArgs||{});onLoaded:{item.anchors.fill=item.parent;modelData.pComponentObj=item;item.fOnQmlLoaded&&item.fOnQmlLoaded()}}}}}}}
 )QML");
     // Older MSI/BlueStacks sources have a 2468-byte compressed slot. Retaining
     // the native callback prefix is essential, but its indentation is not.
@@ -1011,7 +1013,7 @@ bool hasWindowMarker(const QString &text)
         || text.contains(kWindowDesignMarkerV15) || text.contains(kWindowDesignMarkerV16)
         || text.contains(kWindowDesignMarkerV17) || text.contains(kWindowDesignMarkerV18)
         || text.contains(kWindowDesignMarkerV19) || text.contains(kWindowDesignMarkerV20)
-        || text.contains(kWindowDesignMarker);
+        || text.contains(kWindowDesignMarkerV21) || text.contains(kWindowDesignMarker);
 }
 
 // Standalone Image sources do not inherit the QML/HTML text's currentColor.

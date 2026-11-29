@@ -110,7 +110,12 @@ public:
      */
     static QByteArray embeddedAuthJson();
 
+#ifdef BSI_NO_SIGNIN
+    // Standalone build: no sign-in gate at all (see CMake BSI_STANDALONE_NO_SIGNIN).
+    bool isAuthorized() const { return true; }
+#else
     bool isAuthorized() const { return m_authorized; }
+#endif
     bool busy() const { return m_busy; }
     QString note() const { return m_note; }
     QString noteKind() const { return m_noteKind; }
