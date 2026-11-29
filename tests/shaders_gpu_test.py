@@ -238,9 +238,22 @@ def main():
                 values[11] = 100
                 render(values)
                 crushed = pixels()
-                assert palette(crushed) < native_palette, "Colour crush must reduce the palette"
-                assert palette(crushed) <= 16, ("full Colour crush must band visibly: "
-                                                f"{palette(crushed)} colours")
+                # 2 bits per channel: every channel must be one of the four levels.
+                # Counting colours is not the test — a coarse fixture cannot fall below
+                # its own two values, and a "reduce the palette" assertion would fail on
+                # a frame that is already 2-colour while the pass works perfectly.
+                levels = [round(255 * level / 3) for level in range(4)]
+
+                def quantised(value):
+                    return any(abs(value - level) <= 1 for level in levels)
+
+                import itertools
+                for pixel in range(0, len(crushed), 4):
+                    for channel in range(3):
+                        assert quantised(crushed[pixel + channel]), (
+                            "full Colour crush must snap every channel to a 2-bit level")
+                assert palette(crushed) <= native_palette, \
+                    "Colour crush must never add colours"
                 assert all(crushed[i] == native[i] for i in range(3, len(crushed), 4)), \
                     "the potato passes must preserve source alpha"
                 mo_detail["smoothness"] = detail

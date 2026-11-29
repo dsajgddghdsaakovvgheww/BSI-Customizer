@@ -197,9 +197,20 @@ int main(){
         previousFlat=flat;
     }
     // Colour crush alone: the palette must collapse.
+    // Colour crush at full strength keeps 2 bits per channel, so every channel must
+    // land on one of the four allowed levels. Counting distinct colours is the wrong
+    // assertion for a two-colour fixture (the count cannot fall below 2), which is why
+    // this measures the quantisation itself.
     p=Parameters{};p.enabled=true;p.values[11]=100;const auto crushed=run(textured,p);
-    require(colours(crushed)<nativeColours,"Vulkan Colour crush must reduce the palette");
-    require(colours(crushed)<=12,"Vulkan full Colour crush must band visibly");
+    const auto allowed=[&](int value){
+        for(int level=0;level<4;++level)if(std::abs(value-int(std::lround(255.0*level/3.0)))<=1)return true;
+        return false;
+    };
+    for(std::size_t i=0;i+2<crushed.size();i+=4)
+        for(int c=0;c<3;++c)
+            require(allowed(crushed[i+std::size_t(c)]),
+                    "Vulkan full Colour crush must snap every channel to a 2-bit level");
+    require(colours(crushed)<=nativeColours,"Vulkan Colour crush must never add colours");
     for(std::size_t i=3;i<crushed.size();i+=4)require(crushed[i]==173,"colour crush must not touch source alpha");
     VkSemaphore done=VK_NULL_HANDLE;p.values[0]=101;require(!pipeline.process(queue,0,{},p,&done,&error)&&!done,"out-of-range values cannot submit");
     p.values[0]=20;require(!pipeline.process(queue,5,{},p,&done,&error)&&!done,"unknown image index cannot submit");

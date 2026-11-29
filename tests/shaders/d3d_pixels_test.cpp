@@ -79,11 +79,23 @@ void exercise(const Run &run){
         for(UINT c=3;c<bytes;c+=4)require(after[c]==173,"DirectX potato passes must not touch source alpha");
         previousFlat=flat;
     }
+    // Colour crush at full strength keeps 2 bits per channel, so every channel must
+    // land on one of the four allowed levels. Counting distinct colours is the wrong
+    // assertion for a two-colour fixture (the count cannot fall below 2), which is why
+    // this measures the quantisation itself.
     p=Parameters{};p.enabled=true;p.values[11]=100;const auto crushed=run(textured,p);
-    require(colours(crushed)<nativeColours,"DirectX Colour crush must reduce the palette");
-    require(colours(crushed)<=12,"DirectX full Colour crush must band visibly");
-    for(UINT c=3;c<bytes;c+=4)require(crushed[c]==173,"colour crush must not touch source alpha");
+    const auto allowed=[&](int value){
+        for(int level=0;level<4;++level)if(std::abs(value-int(std::lround(255.0*level/3.0)))<=1)return true;
+        return false;
+    };
+    for(std::size_t i=0;i+2<crushed.size();i+=4)
+        for(int c=0;c<3;++c)
+            require(allowed(crushed[i+std::size_t(c)]),
+                    "DirectX full Colour crush must snap every channel to a 2-bit level");
+    require(colours(crushed)<=nativeColours,"DirectX Colour crush must never add colours");
+    for(std::size_t i=3;i<crushed.size();i+=4)require(crushed[i]==173,"colour crush must not touch source alpha");
 }
+
 void d3d11(){
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> context;
     okay(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&context),"create real D3D11 WARP device");
