@@ -173,7 +173,7 @@ int main(){
     const auto flatBlocks=[&](const std::vector<unsigned char> &frame,std::uint32_t edge){
         std::size_t flat=0,total=0;
         for(std::uint32_t by=0;by+edge<=height;by+=edge)for(std::uint32_t bx=0;bx+edge<=width;bx+=edge){
-            const auto at=[](std::uint32_t x,std::uint32_t y){return std::size_t(y)*width*4+std::size_t(x)*4;};
+            const auto at=[&](std::uint32_t x,std::uint32_t y){return std::size_t(y)*width*4+std::size_t(x)*4;};
             const auto base=at(bx+edge/2,by+edge/2);bool same=true;
             for(std::uint32_t y=by;y<by+edge&&same;++y)for(std::uint32_t x=bx;x<bx+edge&&same;++x){
                 const auto o=at(x,y);
