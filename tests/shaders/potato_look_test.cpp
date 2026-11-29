@@ -80,19 +80,29 @@ Img potato(const Img&src,float coarse,float crush,float dither,float grain){
                 float cv=(std::floor(v/(edge*ty))+.5f)*edge*ty;
                 float t[3]; px(src,cu,cv,t); for(int k=0;k<3;++k)c[k]=t[k];
             }
+            // Dither and grain use BLOCK coordinates, never the pixel coordinate: on
+            // the pixel grid they put noise back inside the flat blocks, which is the
+            // "pixelated but blurry" defect the user hit with the shipped preset.
+            // Exactly the shader's integer edge, so the block pass and the dither/grain
+            // passes share one grid. The first version used the CONTINUOUS cell size
+            // (6.958 px here) while the block pass used the ROUNDED edge (8), so the two
+            // grids disagreed and every block got two different dither values.
+            const float presetEdge=(std::max)(1.f,std::floor(1.f+coarse*coarse*23.f+.5f));
+            const float cx=coarse>0.f?std::floor(u/(presetEdge*tx)):float(x);
+            const float cy=coarse>0.f?std::floor(v/(presetEdge*ty)):float(y);
             if(crush>0.f){
-                float levels=std::exp2(8.f+(2.f-8.f)*crush);
+                float levels=std::pow(2.f,8.f+(2.f-8.f)*crush);
                 float steps=levels-1.f, t[3];
                 for(int k=0;k<3;++k)t[k]=(std::min)(1.f,(std::max)(0.f,c[k]));
                 if(dither>0.f) for(int k=0;k<3;++k)
-                    t[k]=(std::min)(1.f,(std::max)(0.f,t[k]+((bayer4((float)x,(float)y)-.5f)*dither)/steps));
+                    t[k]=(std::min)(1.f,(std::max)(0.f,t[k]+((bayer4(cx,cy)-.5f)*dither)/steps));
                 for(int k=0;k<3;++k)c[k]=std::floor(t[k]*steps+.5f)/steps;
             } else if(dither>0.f){
                 for(int k=0;k<3;++k)
-                    c[k]=(std::min)(1.f,(std::max)(0.f,c[k]+(bayer4((float)x,(float)y)-.5f)*dither*.06f));
+                    c[k]=(std::min)(1.f,(std::max)(0.f,c[k]+(bayer4(cx,cy)-.5f)*dither*.06f));
             }
             if(grain>0.f){
-                float n=std::fmod(std::sin(x*12.9898f+y*78.233f)*43758.547f,1.f);
+                float n=std::fmod(std::sin(cx*12.9898f+cy*78.233f)*43758.547f,1.f);
                 for(int k=0;k<3;++k)c[k]+=(n-.5f)*2.f*grain*.09f;
             }
             for(int k=0;k<3;++k)c[k]=(std::min)(1.f,(std::max)(0.f,c[k]));
@@ -177,12 +187,22 @@ int main() {
     // code like vec4(clamp(c,..),original.a). The DirectX WARP pixel tests compile the
     // REAL shader in CI, which is the authoritative check; what this test can cheaply
     // guarantee is that the translation supplies the names HLSL does not have.
-    if (code.find("vec2 cell=max(edge,1.)") == std::string::npos) {
-        // Keep the argument shape readable: max() must carry two scalars, because a
-        // vector constructor as its first argument is how X3014 happened.
-        std::printf("FAIL: Coarseness must size its cell with a scalar max(), got: %s\n",
-                    code.substr(code.find("vec2 cell="), 60).c_str());
+    // The block edge must be defined ONCE and used by the block, dither and grain
+    // passes alike. Deriving it twice — rounded for the blocks, continuous for the
+    // dither — put two dither values inside one block and produced a picture that was
+    // pixelated and noisy at the same time. That was a real defect here, so the shape
+    // is asserted rather than trusted.
+    if (body.find("float potatoEdge=max(1.,floor(1.+") == std::string::npos ||
+        body.find("vec2 cellcoord=weights[10]>0.?floor(uv/potatoCell)") == std::string::npos) {
+        std::printf("FAIL: the block edge must be one shared value used by every potato pass\n");
         return 17;
+    }
+    // max() must not take a multi-component constructor as its first argument: after the
+    // float-literal rewrite that changes the argument count and DirectX refuses to
+    // compile the shader (X3014).
+    if (code.find("max(vec2(") != std::string::npos || code.find("max(float2(") != std::string::npos) {
+        std::printf("FAIL: HLSL cannot expand a multi-component constructor inside max() (X3014)\n");
+        return 19;
     }
 
     const Img src = randomFrame();
@@ -222,13 +242,25 @@ int main() {
     // which is exactly what made the old Smoothness lever read as a blur.
     const double flat = flatBlockFraction(potato(src, .55f, .45f, 0.f, 0.f), 8);
     if (flat < .9) { std::printf("FAIL: blocks are not flat (%.2f) — this is still a blur\n", flat); return 13; }
+    // THE reported defect: with dither/grain on the pixel grid, blocks were flat only
+    // when those two were off, so the shipped preset looked pixelated AND noisy.
+    // The tile grid must line up with the shader's cell grid, or "0% flat" measures the
+    // misalignment instead of noise. W/H are multiples of the 8-pixel preset edge.
+    static_assert(W % 8 == 0 && H % 8 == 0, "the flat-block tiling must divide the frame");
+    const double presetFlat = flatBlockFraction(potato(src, .55f, .45f, .30f, .20f), 8);
+    if (presetFlat < .9) {
+        std::printf("FAIL: the full potato preset leaves noise inside its blocks (%.0f%% flat) "
+                    "- the pixelated-blur defect is back\n", presetFlat * 100);
+        return 18;
+    }
     if (levels[4] > 40) { std::printf("FAIL: colour crush left %d colours\n", levels[4]); return 14; }
     if (coarse[4] > coarse[0] * .45) { std::printf("FAIL: detail reduction too weak\n"); return 15; }
 
     std::printf("PASS: no gaussian; neutral byte-identical; coarseness detail falls %.0f -> %.0f; "
                 "colour crush %d -> %d distinct colours; %.0f%% of blocks perfectly flat "
-                "(a blur cannot do this); dither does not brighten; grain deterministic\n",
-                coarse[0], coarse[4], levels[0], levels[4], flat * 100);
+                "(a blur cannot do this); the FULL preset stays %.0f%% flat with grain on; "
+                "dither does not brighten; grain deterministic\n",
+                coarse[0], coarse[4], levels[0], levels[4], flat * 100, presetFlat * 100);
     std::printf("LIMIT: a port of the GLSL block on a synthetic frame, not the GPU path; the real "
                 "shader compiles and runs in the CI GL/Vulkan/D3D pixel tests\n");
     return 0;

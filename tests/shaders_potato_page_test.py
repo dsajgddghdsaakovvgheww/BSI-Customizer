@@ -110,9 +110,27 @@ def main():
         for message in failures:
             print("  - " + message)
         return 1
-    print("PASS: Potato graphic switch/strength/status are declared, every reveal() target "
-          "exists, reveal() tolerates an absent control, automatic driver review is wired, "
-          "and the page only writes schema-accepted keys")
+
+    # The presets live in the page's real JS, so their VALUES are part of the contract:
+    # a preset that drifts back to a mosaic-plus-noise mix is the defect the user
+    # reported ("totally pixelated blur"). Dither is the trap — ordered dither is itself
+    # a grid, so a high value over big blocks reads as noise on top of a mosaic.
+    assert dict(re.findall(r"next\.(coarseness|colordepth|dither|grain) = (\d+)", source)), \
+        "the potato presets must set the four potato passes"
+    for mode in ("Potato graphic", "Low-end preset"):
+        assert mode in source, f"the {mode} preset must exist"
+    assert 'qsTr("Potato graphic"), qsTr("Low-end preset")' in source, \
+        "the combo model must list both presets in the same order as presetValues()"
+    assert "index <= 6" in source, "the preset loop must cover the newer presets"
+    blocks = re.findall(
+        r"next\.coarseness = (\d+); next\.colordepth = (\d+)\s*\n\s*"
+        r"next\.dither = (\d+); next\.grain = (\d+)", source)
+    assert blocks, "each potato preset must set all four passes on contiguous lines"
+    for coarseness, colordepth, dither, grain in blocks:
+        assert int(dither) <= 20, ("a preset with dither above 20 over large blocks reads as "
+                                   "noise on a mosaic; lower the dither or the block size")
+        assert int(coarseness) <= 45, ("large blocks plus dither is the reported defect; keep "
+                                       "preset coarseness moderate and let people raise it")
     print("LIMIT: source contract only; Qt behaviour, GPU pixels and the installed player "
           "are covered by the separate shader tests")
     return 0

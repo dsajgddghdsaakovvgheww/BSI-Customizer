@@ -68,46 +68,51 @@ void main(){
     // Every pass is skipped at zero weight, so a neutral configuration still
     // reproduces the source frame byte for byte.
     if(weights[10]>0.||weights[11]>0.||weights[12]>0.||weights[13]>0.){
-        // Block size in SOURCE pixels: 1 px at 0, about 24 px at full, growing
-        // with the square of the slider so the low end stays usable. Point
-        // sampling the block CENTRE keeps edges hard — that is what makes it look
-        // rendered at low resolution instead of smeared.
+        // ONE definition of the block edge, shared by every pass below. Deriving it
+        // twice (one rounded, one not) put two different dither values inside a single
+        // block, which is what made the result read as pixelated AND noisy.
+        float potatoEdge=max(1.,floor(1.+weights[10]*weights[10]*23.+.5));
+        vec2 potatoCell=potatoEdge*vec2(1.)*texel;
+        // Source-pixel edge: 1 px at 0, about 24 px at full, growing with the square
+        // of the slider so the low end stays usable.
         if(weights[10]>0.){
-            // Block EDGE in source pixels, rounded so it is a whole number of
-            // pixels; the uv cell is that edge times the texel size. (An earlier
-            // version divided the frame by the edge and then used the quotient
-            // as an edge, which made the slider go finer as it went up.)
-            float edge=floor(1.+weights[10]*weights[10]*23.+.5);
-            // One argument, not two: `max(vec2(1.),vec2(edge))` is fine in GLSL but
-            // after the HLSL rewrite its first argument becomes float2(1.,1.), so the
-            // DirectX compiler reads three arguments (X3014) and the shader does not
-            // build at all.
-            vec2 cell=max(edge,1.)*vec2(1.)*texel;
-            c=pixel((floor(uv/cell)+.5)*cell).rgb;
+            // Point-sample the CENTRE of the shared cell: flat blocks, hard edges, no
+            // averaging. (An earlier version divided the frame by the edge and used
+            // the quotient as an edge, so the slider went finer as it went up.)
+            c=pixel((floor(uv/potatoCell)+.5)*potatoCell).rgb;
         }
-        // Crush the colour range: 8 bits is invisible, 2 bits is the hard banding
-        // a low-end preset shows. levels-1 keeps 0 and 1 exactly, so black and
-        // white do not shift.
+        // Everything from here works in BLOCK space, not pixel space. That is the
+        // correction that matters: applied per full-resolution pixel, the dither and
+        // grain landed INSIDE the flat blocks the first pass had just created, so the
+        // result read as "pixelated AND blurry/grainy" at the same time.
+        // Block coordinates come from the SAME cell, so dither and grain are constant
+        // across a block instead of adding pixel noise inside it.
+        vec2 cellcoord=weights[10]>0.?floor(uv/potatoCell):floor(gl_FragCoord.xy);
+        // Crush the colour range: 8 bits is invisible, 2 bits is the hard banding a
+        // low-end preset shows. levels-1 keeps 0 and 1 exactly, so black and white
+        // do not shift.
         if(weights[11]>0.){
             float levels=pow(2.,mix(8.,2.,weights[11]));
             float steps=levels-1.;
             vec3 target=clamp(c,0.,1.);
             if(weights[12]>0.){
-                // 4x4 ordered dither IN LEVEL UNITS: it only decides which side of
-                // a band boundary a pixel lands on, so it never brightens the frame.
-                target=clamp(target+((bayer4(gl_FragCoord.xy)-.5)*weights[12])/steps,0.,1.);
+                // Ordered dither IN LEVEL UNITS, one value per BLOCK: it only decides
+                // which side of a band boundary that block lands on, so it never
+                // brightens the frame and never adds pixel noise inside a block.
+                target=clamp(target+((bayer4(cellcoord)-.5)*weights[12])/steps,0.,1.);
             }
             c=floor(target*steps+.5)/steps;
         }else if(weights[12]>0.){
-            // Dither without banding still has to do something visible: a fine
-            // ordered pattern, at the amplitude the caller asked for.
-            float offset=(bayer4(gl_FragCoord.xy)-.5)*weights[12]*.06;
+            // Dither without banding still has to do something visible: a coarse
+            // ordered pattern at the same block granularity.
+            float offset=(bayer4(cellcoord)-.5)*weights[12]*.06;
             c=clamp(c+offset,0.,1.);
         }
-        // Coarse grain, deterministic per pixel so two captures of a still frame
-        // match. No time uniform is needed and nothing animates by itself.
+        // Grain is coarse and per BLOCK too — a low-end renderer's cheap noise/gradient
+        // is flat across a pixel tile, which is what lets 8px blocks still read as
+        // pixels. Deterministic, so two captures of a still frame match.
         if(weights[13]>0.){
-            float n=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.547);
+            float n=fract(sin(dot(cellcoord,vec2(12.9898,78.233)))*43758.547);
             c+=(n-.5)*2.*weights[13]*.09;
         }
         c=clamp(c,0.,1.);

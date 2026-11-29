@@ -242,17 +242,23 @@ Rectangle {
             next.saturation = 16; next.contrast = 10; next.hdr = 12
             next.sharpen = 24; next.fxaa = 20; next.bloom = 6
         } else if (index === 5) {
-            // The blocky low-end look, in one click. These four are the potato passes:
-            // fewer/bigger pixels, a crushed palette, dither inside the bands and
-            // coarse grain. Deliberately NOT a blur — an earlier build's Smoothness
-            // control blurred the frame and that is not what this preset means.
-            next.coarseness = 55; next.colordepth = 45
-            next.dither = 30; next.grain = 20
+            // "Potato graphic": chunky pixels, light palette loss, almost no dither.
+            // Dither is left at 0 on purpose — ordered dither is itself a grid, and on
+            // top of 8 px blocks it reads as noise over a mosaic. The first version of
+            // this preset shipped 55/45/30/20 and was reported as "totally pixelated
+            // blur", which is exactly what a mosaic plus per-block noise looks like.
+            next.coarseness = 40; next.colordepth = 35
+            next.dither = 0; next.grain = 8
+        } else if (index === 6) {
+            // "Low-end preset": closer to what a shipped game's own lowest setting does
+            // — more colour loss, smaller blocks, real grain, still a flat tile look.
+            next.coarseness = 28; next.colordepth = 60
+            next.dither = 12; next.grain = 18
         }
         return next
     }
     function selectedPreset() {
-        for (var index = 0; index <= 5; ++index) {
+        for (var index = 0; index <= 6; ++index) {
             var values = presetValues(index), same = index === 0 || !!draft.enabled
             for (var i = 0; same && i < Engine.controls.length; ++i) {
                 var key = Engine.controls[i].key
@@ -260,10 +266,10 @@ Rectangle {
             }
             if (same) return index
         }
-        return 6
+        return 7
     }
     function reset() { draft = presetValues(0) }
-    function preset(index) { if (index >= 0 && index <= 5) draft = presetValues(index) }
+    function preset(index) { if (index >= 0 && index <= 6) draft = presetValues(index) }
     // A newer shader Save also invalidates the review stamp, without rebuilding
     // the eligibility combo. The next confirmation must use a fresh preview.
     function previewResolution(key, mode, savedConfiguration) { return Engine.previewPotato(mode) }
@@ -527,7 +533,7 @@ Rectangle {
                             // selector yields to wide fallback/translated text.
                             Layout.fillWidth: true; Layout.minimumWidth: 80
                             Layout.preferredWidth: 200; Layout.maximumWidth: 200
-                            model: [qsTr("Neutral"), qsTr("Clear"), qsTr("Vivid"), qsTr("Warm cinema"), qsTr("Enhanced"), qsTr("Potato graphic"), qsTr("Custom")]
+                            model: [qsTr("Neutral"), qsTr("Clear"), qsTr("Vivid"), qsTr("Warm cinema"), qsTr("Enhanced"), qsTr("Potato graphic"), qsTr("Low-end preset"), qsTr("Custom")]
                             currentIndex: page.presetIndex
                             onActivated: page.preset(currentIndex)
                         }

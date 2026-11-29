@@ -47,18 +47,6 @@ struct Parameters {
     bool operator==(const Parameters &other) const { return enabled == other.enabled && values == other.values; }
     bool operator!=(const Parameters &other) const { return !(*this == other); }
 };
-// A named starting point for the blocky low-end look, used by the "Potato
-// graphic" preset. Kept beside the controls it refers to so a renamed control
-// breaks the build instead of silently selecting nothing.
-inline Parameters potatoLook() {
-    Parameters p; p.enabled = true;
-    for (std::size_t i = 0; i < controls.size(); ++i) {
-        const std::string key = controls[i].key;
-        p.values[i] = key == "coarseness" ? 55 : key == "colordepth" ? 45
-                    : key == "dither" ? 30 : key == "grain" ? 20 : 0;
-    }
-    return p;
-}
 // Reference math for flat-image GPU tests (no sharpening/edge/bloom/vignette and
 // no potato pass: those are spatial/quantising and are tested on real frames).
 inline std::array<float, 3> grade(std::array<float, 3> color, const Parameters &p) {
