@@ -179,7 +179,8 @@ int main(){
                 const auto o=at(x,y);
                 for(int c=0;c<3;++c)if(frame[o+c]!=frame[base+c]){same=false;break;}
             }
-            if(same)++flat;++total;
+            if(same)++flat;
+            ++total;
         }
         return total?flat*100/total:std::size_t(0);
     };
