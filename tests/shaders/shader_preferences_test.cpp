@@ -290,7 +290,7 @@ int main(int argc,char **argv){
         // QJsonObject::remove returns void on Qt 5 and bool on Qt 6: assert
         // presence first, so this suite is buildable against both SDKs.
         require(releasedValues.contains(QStringLiteral("coarseness")),QStringLiteral("the v6 writer must have persisted Coarseness"));
-        for(const QLatin1String key:{"coarseness","colordepth","dither","grain"})releasedValues.remove(key);
+        for(const char *key:{"coarseness","colordepth","dither","grain"})releasedValues.remove(QString::fromLatin1(key));
         released[QStringLiteral("values")]=releasedValues;const auto releasedBytes=encoded(released);write(f.path,releasedBytes);
         ShaderPreferences old;old.load(f.path);
         require(old.error().isEmpty()&&old.parameters().enabled&&old.parameters().values[1]==27
@@ -312,7 +312,7 @@ int main(int argc,char **argv){
         // junk keys are still refused.
         write(f.path,releasedBytes);ShaderPreferences draft;draft.load(f.path);
         auto noPotato=draft.values();
-        for(const QLatin1String key:{"coarseness","colordepth","dither","grain"})noPotato.remove(key);
+        for(const char *key:{"coarseness","colordepth","dither","grain"})noPotato.remove(QString::fromLatin1(key));
         noPotato[QStringLiteral("contrast")]=33;
         require(success(draft.apply(noPotato))&&draft.values()[QStringLiteral("contrast")]==33
                 &&draft.values()[QStringLiteral("coarseness")]==0,
