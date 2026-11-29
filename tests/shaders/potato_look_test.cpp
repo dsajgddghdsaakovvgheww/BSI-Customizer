@@ -12,8 +12,10 @@
 // ShaderSources.h itself (no gaussian kernel, the four passes present, and the
 // uniform array wide enough to carry them).
 #include "ShaderSources.h"
+#include "HlslSources.h"
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 using namespace BsiShaders;
@@ -148,6 +150,39 @@ int main() {
     if (fragmentSource(false, false).find("uniform float weights[14]") == std::string::npos ||
         vulkanFragmentSource().find("float weights[14]") == std::string::npos) {
         std::printf("FAIL: the declared uniform array is narrower than the controls\n"); return 3;
+    }
+
+    // --- the DirectX translation -------------------------------------------------
+    // HLSL has no gl_FragCoord and no fract; both are now provided. A missing name is
+    // a compile error in the WARP tests, which is how the first two were found — but
+    // only after a full Windows release run, so the names are asserted here as well.
+    const std::string hlsl = hlslFragmentSource();
+    // Comments are prose about the bug (they mention constructors), never compiled:
+    // strip them before scanning, or the guard reports its own explanation.
+    std::string code;
+    for (std::size_t i = 0; i < hlsl.size(); ++i) {
+        if (i + 1 < hlsl.size() && hlsl[i] == '/' && hlsl[i + 1] == '/') {
+            while (i < hlsl.size() && hlsl[i] != '\n') ++i;
+            code += '\n';
+        } else code += hlsl[i];
+    }
+    for (const char *needed : {"#define gl_FragCoord position", "float fract(float x)"})
+        if (hlsl.find(needed) == std::string::npos) {
+            std::printf("FAIL: HLSL translation is missing %s\n", needed);
+            return 16;
+        }
+    // The translation rewrites `vec2(1.)` into `float2(1.,1.)` and maps the weights into
+    // packed[]. A hand-written scan for "constructor with the wrong component count"
+    // was attempted here and removed: it needs type inference, and it flagged legal
+    // code like vec4(clamp(c,..),original.a). The DirectX WARP pixel tests compile the
+    // REAL shader in CI, which is the authoritative check; what this test can cheaply
+    // guarantee is that the translation supplies the names HLSL does not have.
+    if (code.find("vec2 cell=max(edge,1.)") == std::string::npos) {
+        // Keep the argument shape readable: max() must carry two scalars, because a
+        // vector constructor as its first argument is how X3014 happened.
+        std::printf("FAIL: Coarseness must size its cell with a scalar max(), got: %s\n",
+                    code.substr(code.find("vec2 cell="), 60).c_str());
+        return 17;
     }
 
     const Img src = randomFrame();

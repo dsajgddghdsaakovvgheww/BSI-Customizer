@@ -69,20 +69,28 @@ bool decodeValues(const QVariantMap &map,ShaderSavedConfiguration *c,QString *er
     if(map.size()!=int(expected)+(legacy?1:version==2?2:version==3?4:5)||map.value(QStringLiteral("enabled")).userType()!=QMetaType::Bool)
         return refuse(error,QStringLiteral("Shader settings have an invalid schema."));
     c->visual.enabled=map.value(QStringLiteral("enabled")).toBool();
+    // Key names are versioned, not taken from the live controls[]: v5 persisted
+    // eleven controls and the eleventh was literally named "smoothness". Reading a
+    // v5 file with the v6 names would look for "coarseness" and refuse a perfectly
+    // good file, so every schema below v6 has its own name list.
+    const auto keyFor=[&](std::size_t index)->QString{
+        if(version==5&&index==10)return QStringLiteral("smoothness");
+        return QString::fromLatin1(controls[index].key);
+    };
     for(std::size_t i=0;i<expected;++i)
-        if(!integer(map.value(QString::fromLatin1(controls[i].key)),controls[i].minimum,controls[i].maximum,&c->visual.values[i]))
+        if(!integer(map.value(keyFor(i)),controls[i].minimum,controls[i].maximum,&c->visual.values[i]))
             return refuse(error,QStringLiteral("Shader values must be finite integer steps in their supported ranges."));
     for(std::size_t i=expected;i<controls.size();++i)c->visual.values[i]=0;
     if(version==5){
-        // v5 kept one screen-space lever in values[10], "smoothness", which applied a
-        // widening Gaussian — a blur, not the blocky low-end look the control
-        // promised. v6 replaced it with the potato passes, so carry the saved value
-        // onto Coarseness at the same percentage: the intent (make the frame look cheaper) survives
-        // the correction, and a saved 50 does not silently become a no-op that
-        // would read as "still not fixed" on the user's side.
+        // v5's one screen-space lever applied a widening Gaussian — a blur, not the
+        // blocky low-end look the control promised. v6 replaced it with the potato
+        // passes, so the saved value is carried onto Coarseness at the same
+        // percentage: the intent survives the correction, and a saved 50 does not
+        // silently become a no-op that reads as "still not fixed".
         for(std::size_t i=0;i<controls.size();++i)
             if(std::string(controls[i].key)=="coarseness"){
                 const int value=c->visual.values[10];
+                c->visual.values[10]=0;
                 if(value>0&&value<=controls[i].maximum)c->visual.values[i]=value;
                 break;
             }

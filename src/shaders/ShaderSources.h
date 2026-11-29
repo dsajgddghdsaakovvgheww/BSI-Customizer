@@ -78,7 +78,11 @@ void main(){
             // version divided the frame by the edge and then used the quotient
             // as an edge, which made the slider go finer as it went up.)
             float edge=floor(1.+weights[10]*weights[10]*23.+.5);
-            vec2 cell=max(vec2(1.),vec2(edge))*texel;
+            // One argument, not two: `max(vec2(1.),vec2(edge))` is fine in GLSL but
+            // after the HLSL rewrite its first argument becomes float2(1.,1.), so the
+            // DirectX compiler reads three arguments (X3014) and the shader does not
+            // build at all.
+            vec2 cell=max(edge,1.)*vec2(1.)*texel;
             c=pixel((floor(uv/cell)+.5)*cell).rgb;
         }
         // Crush the colour range: 8 bits is invisible, 2 bits is the hard banding
