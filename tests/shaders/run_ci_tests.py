@@ -43,4 +43,25 @@ if status:
     tail = output.encode("utf-8")[-3000:].decode("utf-8", errors="replace")
     message = tail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     print("::error title=Native shader test failure::" + message, flush=True)
+    # ctest's own tail only names the tests. Each failing test's OWN output (the
+    # assertion text, which is what a reader needs) is in Testing/Temporary/
+    # LastTest.log, so publish the matching lines too instead of leaving a bare
+    # "N tests failed out of 47".
+    for folder in ("LastTestsFailed.log",):
+        candidate = os.path.join("Testing", "Temporary", folder)
+        if not os.path.exists(candidate):
+            continue
+        names = [line.split(":")[-1].strip() for line in open(candidate, encoding="utf-8", errors="replace")
+                 if line.strip() and ":" in line]
+        for name in names:
+            print(f"::notice::failed test: {name}", flush=True)
+    log_path = os.path.join("Testing", "Temporary", "LastTest.log")
+    if os.path.exists(log_path):
+        text = open(log_path, encoding="utf-8", errors="replace").read()
+        keep = [line for line in text.splitlines()
+                if any(word in line for word in ("FAIL", "require", "Assertion", "assert", "error:", "Error"))]
+        detail = "\n".join(keep)[-2800:]
+        detail = detail.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        if detail:
+            print("::error title=Native shader test assertion::" + detail, flush=True)
 raise SystemExit(status)
