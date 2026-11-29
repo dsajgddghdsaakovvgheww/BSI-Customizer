@@ -27,3 +27,6 @@ __pycache__/
 # Local Python tooling
 .venv/
 .harness/out/
+
+# Downloaded third-party research payloads (analysis only, never shipped/executed)
+google_drive/
