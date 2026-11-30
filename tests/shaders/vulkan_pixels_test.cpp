@@ -158,12 +158,19 @@ int main(){
     // colour-crush pass must reduce the palette. The old assertion here required
     // detail to fall monotonically, which is the signature of a gaussian — it was
     // enforcing the exact bug the user reported ("it just made the screen blur").
+    // Noise-rich TEXTURE with one hard silhouette. This was a 4-px checkerboard, i.e.
+    // an image made entirely of edges with no flat surface - the one input an
+    // edge-preserving filter cannot flatten, so it silently made the Coarseness
+    // assertions meaningless once the pass stopped being a block mosaic.
     std::vector<unsigned char> textured(size);
     for(std::uint32_t y=0;y<height;++y)for(std::uint32_t x=0;x<width;++x){
-        const auto i=(y*width+x)*4;const bool cell=(((x/4)+(y/4))&1)!=0;const auto v=cell?230.f:26.f;
-        textured[i]=static_cast<unsigned char>(v);textured[i+1]=static_cast<unsigned char>(v*.8f);textured[i+2]=static_cast<unsigned char>(v*.6f);textured[i+3]=173;
+        float n=.18f+.10f*std::sin(float(x)*.7f)*std::cos(float(y)*.9f)
+                    +.08f*std::sin(float(x)*2.3f+float(y)*1.7f);
+        if(x>30) n+=.55f;
+        const auto c=[&](float v){return static_cast<unsigned char>(std::lround((std::fmax(0.f,std::fmin(1.f,v)))*255.f));};
+        const auto i=(y*width+x)*4;
+        textured[i]=c(n);textured[i+1]=c(n*.82f);textured[i+2]=c(n*.66f);textured[i+3]=173;
     }
-    // Distinct colours and block flatness are the two things a blur cannot fake.
     const auto colours=[&](const std::vector<unsigned char> &frame){
         std::set<std::uint32_t> seen;
         for(std::size_t i=0;i+2<frame.size();i+=4)
@@ -209,7 +216,7 @@ int main(){
         // uniformly flat.
         require(detail(after)<detail(textured),
                 "Vulkan Coarseness must remove texture detail");
-        for(UINT tile:{2u,4u,8u,16u})
+        for(std::uint32_t tile:{2u,4u,8u,16u})
             require(flatBlocks(after,tile)<=50,
                     "Vulkan Coarseness must not quantise the frame to a tile grid (that is the pixelated look)");
         for(std::size_t i=3;i<after.size();i+=4)require(after[i]==173,"Vulkan potato passes must not touch source alpha");

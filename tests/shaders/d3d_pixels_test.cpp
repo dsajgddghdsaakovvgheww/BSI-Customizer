@@ -41,14 +41,25 @@ void exercise(const Run &run){
         const auto i=(y*width+x)*4;pattern[i]=static_cast<unsigned char>(std::lround(v*255));pattern[i+1]=static_cast<unsigned char>(std::lround(v*.8f*255));pattern[i+2]=static_cast<unsigned char>(std::lround(v*.6f*255));pattern[i+3]=173;
     }
     for(std::size_t i=6;i<controls.size();++i){p=Parameters{};p.enabled=true;p.values[i]=85;require(run(pattern,p)!=pattern,"a spatial shader did not change actual DirectX image pixels");}
-    // Screen-space Coarseness must build FLAT blocks in the DirectX path and zero
-    // must stay byte-exact native. The old assertion here required a monotonic
-    // detail reduction, which a gaussian satisfies and flat blocks do not — it was
-    // enforcing the blur the user reported. Distinct colour count covers crush.
+    // Coarseness must FLATTEN TEXTURE while leaving the frame's structure alone, and
+    // zero must stay byte-exact native. Both earlier shapes of this assertion were
+    // wrong: a monotonic detail reduction (which a gaussian satisfies — that shipped
+    // as a blur) and flat blocks (which a mosaic satisfies — that shipped as
+    // "the whole screen is pixelated"). What the look actually has is flat SURFACES
+    // with hard EDGES, so the checks below are detail-down and no-tile-grid.
+    // Noise-rich TEXTURE, not a checkerboard. This fixture used to be a 4-px
+    // alternating checker, i.e. an image made entirely of edges and with no flat
+    // surface at all - the one input an edge-preserving filter cannot flatten, and
+    // the reason "Coarseness must remove texture detail" failed the moment the pass
+    // stopped being a block mosaic. A game frame is noisy surfaces; that is what the
+    // filter is for, so the fixture is that.
     Pixels textured(bytes);
     for(UINT y=0;y<height;++y)for(UINT x=0;x<width;++x){
-        const auto i=(y*width+x)*4;const bool cell=(((x/4)+(y/4))&1)!=0;
-        const auto v=cell?230.f:26.f;textured[i]=static_cast<unsigned char>(v);textured[i+1]=static_cast<unsigned char>(v*.8f);textured[i+2]=static_cast<unsigned char>(v*.6f);textured[i+3]=173;
+        float n=.18f+.10f*std::sin(float(x)*.7f)*std::cos(float(y)*.9f)
+                    +.08f*std::sin(float(x)*2.3f+float(y)*1.7f);
+        if(x>30) n+=.55f;                       // one hard silhouette to keep
+        const auto c=[&](float v){return static_cast<unsigned char>(std::lround((std::fmax(0.f,std::fmin(1.f,v)))*255.f));};
+        const auto i=(y*width+x)*4;textured[i]=c(n);textured[i+1]=c(n*.82f);textured[i+2]=c(n*.66f);textured[i+3]=173;
     }
     const auto colours=[&](const Pixels &frame){
         std::set<unsigned> seen;
