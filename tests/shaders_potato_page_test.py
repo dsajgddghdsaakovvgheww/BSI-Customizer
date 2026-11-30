@@ -194,8 +194,13 @@ def main():
         "the Potato slider must write the coarseness control itself"
     assert "value: page.draft.coarseness || 0" in source, \
         "the Potato slider must read the coarseness control itself"
-    assert 'objectName: "shaderPotatoCoarsenessValue"' in source, \
-        "the Potato slider needs its own value readout"
+    # The dedicated row uses the SAME naming scheme as the generic rows, so the page
+    # has one convention and the Qt UI test can inspect it the same way. It also needs
+    # its own Reset, which the generic rows get from the Repeater.
+    assert 'objectName: "shaderValueLabel-" + page.dedicatedControlKey()' in source, \
+        "the Potato slider needs its value readout named for its control"
+    assert 'objectName: "shaderControlReset-" + page.dedicatedControlKey()' in source, \
+        "the Potato slider needs its own Reset, like every other control row"
 
     print("LIMIT: source contract only; Qt behaviour, GPU pixels and the installed player "
           "are covered by the separate shader tests")

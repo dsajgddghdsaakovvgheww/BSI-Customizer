@@ -598,11 +598,30 @@ Rectangle {
                                 text: qsTr("Potato strength"); color: page.bsiTheme.colors.primary10; font: page.bsiTheme.fonts.bodyLarge
                             }
                             Text {
-                                objectName: "shaderPotatoCoarsenessValue"
+                                // Named for the control it drives, like every other
+                                // value label, so the page has ONE naming scheme.
+                                objectName: "shaderValueLabel-" + page.dedicatedControlKey()
                                 Layout.minimumWidth: 32
                                 horizontalAlignment: Text.AlignRight
                                 text: Math.round(potatoStrengthSlider.value).toString()
                                 color: page.bsiTheme.colors.primary20; font: page.bsiTheme.fonts.bodySmall
+                            }
+                            Native.UiButton {
+                                // The dedicated row must offer the same Reset affordance
+                                // as every generic row, or the page is inconsistent and
+                                // there is no way to clear this control except a preset.
+                                objectName: "shaderControlReset-" + page.dedicatedControlKey()
+                                pSize: page.bsiTheme.buttons.sizes.small
+                                pColor: page.bsiTheme.buttons.colors.transparent
+                                opacity: enabled ? 1 : 0.4
+                                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                                text: qsTr("Reset")
+                                enabled: Number(page.draft.coarseness || 0) !== 0
+                                Accessible.name: qsTr("Reset Potato strength")
+                                onClicked: {
+                                    viewport.forceActiveFocus(Qt.OtherFocusReason)
+                                    page.setValue("coarseness", 0)
+                                }
                             }
                         }
                         Native.UiSlider {
