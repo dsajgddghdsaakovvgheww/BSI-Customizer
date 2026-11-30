@@ -53,11 +53,24 @@ def main():
         check(name in object_names, f"Potato control is not in the page: {name}")
 
     # 4. Every config key the page writes must be a key the C++ schema accepts.
-    accepted = {"enabled", "potatoMode", "potatoGraphic",
-                "potatoStrength", "textureOverridesReviewed"}
+    #    setValue() is generic: it also writes the fourteen visual controls by name
+    #    (saturation, contrast, ... coarseness), which are not top-level preference
+    #    keys, they are the entries of the "visual" array. The check used to accept
+    #    only the five top-level keys, which was true only while no slider was wired
+    #    to setValue directly - so it would have rejected the very sliders that make
+    #    the effect reachable. Both key spaces are accepted here, and the control list
+    #    is cross-checked against Parameters.h so it cannot silently drift.
+    top_level = {"enabled", "potatoMode", "potatoGraphic",
+                 "potatoStrength", "textureOverridesReviewed"}
+    parameters = (PAGE.parent / "Parameters.h").read_text()
+    visual = set(re.findall(r'\{"(\w+)",\s*"[^"]*",\s*-?\d+,\s*\d+\}', parameters))
+    assert visual, "could not read the control list from Parameters.h"
     written = set(re.findall(r'setValue\(\s*"(\w+)"', source))
-    for key in sorted(written - accepted):
-        check(False, f"page writes '{key}', which the v5 preference schema does not accept")
+    for key in sorted(written - top_level - visual):
+        check(False, f"page writes '{key}', which is neither a preference key nor a control in Parameters.h")
+    # The Potato knob must drive the flattening control specifically.
+    check("coarseness" in visual, "Coarseness must be a control in Parameters.h")
+    check("coarseness" in written, "the page must be able to set Coarseness")
 
     # 5. The three Potato keys must actually be writable again (they were not).
     for key in ("potatoGraphic", "potatoStrength", "textureOverridesReviewed"):
@@ -159,6 +172,18 @@ def main():
         "the low-end preset must flatten at least as hard as the normal potato preset")
     assert int(lowend[1]) > int(graphic[1]), (
         "the low-end preset must crush more colour than the normal potato preset")
+    # The Potato knob must be a REAL slider bound to the same value as the
+    # per-control one, not a decorative duplicate: a second setting would let the
+    # page show two different strengths at once.
+    assert 'objectName: "shaderPotatoCoarseness"' in source, \
+        "the page must expose Potato strength as a slider next to the presets"
+    assert 'onMoved: page.setValue("coarseness", Math.round(value))' in source, \
+        "the Potato slider must write the coarseness control itself"
+    assert "value: page.draft.coarseness || 0" in source, \
+        "the Potato slider must read the coarseness control itself"
+    assert 'objectName: "shaderPotatoCoarsenessValue"' in source, \
+        "the Potato slider needs its own value readout"
+
     print("LIMIT: source contract only; Qt behaviour, GPU pixels and the installed player "
           "are covered by the separate shader tests")
     return 0

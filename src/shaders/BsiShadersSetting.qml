@@ -556,6 +556,45 @@ Rectangle {
                         text: qsTr("Neutral bypass: choose Enhance or a preset to change the image.")
                         color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                     }
+                    // The Potato knob, right under the preset box instead of buried
+                    // among fourteen sliders further down. A preset is only a starting
+                    // point: dragging this sets Coarseness directly and the box above
+                    // switches itself to Custom. It is the SAME value as
+                    // shaderValue-coarseness, not a second setting.
+                    Native.UiColumnLayout {
+                        Layout.fillWidth: true; spacing: 4
+                        Native.UiRowLayout {
+                            Layout.fillWidth: true; spacing: 12
+                            Text {
+                                Layout.fillWidth: true; wrapMode: Text.Wrap
+                                text: qsTr("Potato strength"); color: page.bsiTheme.colors.primary10; font: page.bsiTheme.fonts.bodyLarge
+                            }
+                            Text {
+                                objectName: "shaderPotatoCoarsenessValue"
+                                Layout.minimumWidth: 32
+                                horizontalAlignment: Text.AlignRight
+                                text: Math.round(potatoStrengthSlider.value).toString()
+                                color: page.bsiTheme.colors.primary20; font: page.bsiTheme.fonts.bodySmall
+                            }
+                        }
+                        Native.UiSlider {
+                            id: potatoStrengthSlider
+                            objectName: "shaderPotatoCoarseness"
+                            pSize: page.bsiTheme.sliders.sizes.medium
+                            Layout.fillWidth: true
+                            from: 0; to: 100; stepSize: 1
+                            value: page.draft.coarseness || 0
+                            enabled: !!page.draft.enabled
+                            Accessible.name: qsTr("Potato strength")
+                            Accessible.description: qsTr("How strongly surfaces are flattened into flat colour. Edges and the interface stay sharp. A preset only sets a starting point: moving this switches Preset to Custom. 0 is untouched. Save changes to apply.")
+                            onMoved: page.setValue("coarseness", Math.round(value))
+                        }
+                        Text {
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            text: qsTr("Flattens surfaces into flat colour and keeps edges sharp — the whole screen is never pixelated. 0: untouched · 50: light · 80: the Potato graphic preset · 100: strongest.")
+                            color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
+                        }
+                    }
                     Rectangle { Layout.fillWidth: true; height: 1; color: page.bsiTheme.colors.seperator }
                     // Potato graphic: ONE switch plus strength. The driver check
                     // that used to need a separate manual "I reviewed LOD/AA
@@ -631,7 +670,7 @@ Rectangle {
                     }
                     Text {
                         Layout.fillWidth: true; wrapMode: Text.Wrap
-                        text: qsTr("Display resolution only. This is optional and separate from the Potato graphic texture-detail switch above; it is not a substitute for texture reduction.")
+                        text: qsTr("Display resolution only, and optional. It lowers the pixels the game draws; the Potato strength slider changes how the finished frame looks. On this emulator it is the slider that does the work: the switch above needs mipmapped textures, and this game presents single-level ones, so the slider is not a substitute for that switch — it is the part that visibly changes the image.")
                         color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                     }
                     Native.UiRowLayout {

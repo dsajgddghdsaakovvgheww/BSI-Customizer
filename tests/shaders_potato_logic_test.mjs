@@ -54,7 +54,11 @@ function build(initial) {
     qsTr, qsTranslate: (_context, text) => text, Qt: { callLater: (fn) => fn() },
     // A QML-visible plain object, not a host-realm class instance. `controls`
     // mirrors the real bridge's visual-effect slider list.
-    Engine: { saved: { ...initial }, controls: [{ key: "saturation", minimum: 0, maximum: 100 }],
+    Engine: { saved: { ...initial }, controls: [{ key: "saturation", minimum: 0, maximum: 100 },
+               { key: "coarseness", minimum: 0, maximum: 100 },
+               { key: "colordepth", minimum: 0, maximum: 100 },
+               { key: "dither", minimum: 0, maximum: 100 },
+               { key: "grain", minimum: 0, maximum: 100 }],
               metrics: { textureDraws: 0, textureStatus: "" } },
     console,
   });
@@ -72,6 +76,14 @@ function build(initial) {
     ${takeFunction("differs")}
     ${takeFunction("visitPotatoOverrides")}
     ${takeFunction("potatoStatus")}
+    ${takeFunction("presetValues")}
+    ${takeFunction("selectedPreset")}
+    // In QML presetIndex is a live binding (readonly property int presetIndex:
+    // selectedPreset()), so it must be re-evaluated per read. A frozen snapshot here
+    // would measure the value at VM setup instead of after the edit.
+    function presetIndexNow() { return selectedPreset(); }
+    ${takeFunction("preset")}
+    ${takeFunction("reset")}
     ${takeFunction("fInitUi")}
     var SAVE_REVIEWS_DRAFT = ${/visitPotatoOverrides\(true\)/.test(saveBody)};
     var SAVE_REVIEWS_SAVED = ${/visitPotatoOverrides\(false\)/.test(saveBody)};
@@ -150,7 +162,52 @@ for (const [label, initial] of scenarios) {
     "0% strength must say native sampling");
 }
 
+// 6. THE SLIDER IS THE CONTROL. A preset is a starting point; dragging Coarseness
+//    must take effect directly, must not be undone by preset matching, and must show
+//    up as "Custom" rather than silently reporting a preset the user is not on.
+{
+  const page = build(saved());
+  vm.runInContext("fInitUi()", page);
+  vm.runInContext('setValue("enabled", true)', page);
+  vm.runInContext('preset(5)', page);                       // start from "Potato graphic"
+  const start = Number(read(page, "draft.coarseness"));
+  assert.ok(start > 0, "the potato preset must set Coarseness");
+
+  // Drag the slider itself (this is exactly what UiSlider.onMoved calls).
+  vm.runInContext('setValue("coarseness", 35)', page);
+  assert.equal(Number(read(page, "draft.coarseness")), 35,
+    "the Coarseness slider must set the value directly, with no preset in the way");
+  // ...and nothing may snap it back to the preset's number.
+  assert.equal(Number(read(page, "draft.coarseness")), 35,
+    "reading the draft back must not re-apply a preset");
+
+  // Matching no preset is reported as Custom, not as some preset.
+  assert.equal(read(page, "presetIndexNow()"), 7,
+    "a hand-set Coarseness must report Preset = Custom");
+
+  // The other potato sliders are equally direct.
+  for (const [key, value] of [["colordepth", 12], ["dither", 7], ["grain", 3]]) {
+    vm.runInContext(`setValue("${key}", ${value})`, page);
+    assert.equal(Number(read(page, `draft.${key}`)), value,
+      `${key} must be settable straight from its slider`);
+  }
+
+  // Choosing a preset again is what resets them - and only then.
+  vm.runInContext("preset(5)", page);
+  assert.equal(Number(read(page, "draft.coarseness")), start,
+    "choosing the preset again must restore its own values");
+  assert.equal(read(page, "presetIndexNow()"), 5, "and it must report that preset again");
+
+  // Reset visuals must not leave a hand-set Coarseness behind.
+  vm.runInContext('setValue("coarseness", 44)', page);
+  vm.runInContext("reset()", page);
+  assert.equal(Number(read(page, "draft.coarseness")), 0,
+    "reset must clear a hand-set Coarseness");
+}
+
 console.log("PASS: the page's real JS applies the automatic Potato driver review on open and Save, "
-  + "never enables Potato by itself, keeps an unchanged draft clean, and reports it truthfully");
+  + "never enables Potato by itself, keeps an unchanged draft clean, and reports it truthfully; "
+  + "each potato slider drives its effect directly, a hand-set value reports Preset = Custom and is "
+  + "never snapped back, and only choosing a preset or Reset overwrites it");
 console.log("LIMIT: runs the page's functions in a Node VM with a mocked Engine; Qt controls, "
   + "GPU pixels and the installed player are covered by the separate shader tests");
