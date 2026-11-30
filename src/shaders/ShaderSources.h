@@ -97,7 +97,7 @@ void main(){
                 float dist=dot(tap-c,tap-c);
                 // Colour distance dominates; the (dx,dy) term is the spatial falloff
                 // that stops the corners of the 3x3 from outvoting the centre.
-                float w=exp(-dist/sigma-float(dx*dx+dy*dy)*.35);
+                float w=exp(-dist/sigma-float(dx*dx+dy*dy)*.20);
                 acc+=tap*w;
                 wsum+=w;
             }

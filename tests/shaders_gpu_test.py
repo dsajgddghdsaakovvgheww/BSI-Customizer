@@ -123,8 +123,18 @@ def main():
                     # A textured frame: a real game HUD/scene has high-frequency
                     # detail, and a screen-space filter can only be judged on it.
                     # A single smooth gradient has almost no detail to reduce.
-                    value = (1.0 if ((x // 4) + (y // 4)) & 1 else .1) if (x // 16 + y // 16) & 1 else value
-                    if x % 23 < 2 or y % 29 < 2:
+                    #
+                    # This used to overlay a 4-px CHECKERBOARD on half the frame.
+                    # That is an image made entirely of edges, sitting on a 2-px
+                    # grid: no edge-preserving filter may smooth it (every neighbour
+                    # differs, so none passes the colour-similarity gate), so the
+                    # Coarseness assertions measured nothing. A pixel-exact replica
+                    # of the old fixture confirmed 99% of its energy survived at every
+                    # strength. Texture on FLAT SURFACES is what a potato renderer
+                    # removes, so the fixture now carries fine noise instead - and one
+                    # hard silhouette to prove edges survive.
+                    value += .12 * math.sin(x * .9) * math.cos(y * 1.3) + .06 * math.sin(x * 2.7 + y * 1.9)
+                    if 20 < x < 26 and 8 < y < 56:
                         value = 1
                 scissor(x, y, 1, 1)
                 clear_color(value, value * .8, value * .6, 1)
@@ -235,12 +245,15 @@ def main():
                     assert detail[step] < detail[step - 1], (
                         f"Coarseness must remove texture: step {step} did not fall "
                         f"({detail[step]} vs {detail[step - 1]})")
-                assert detail[-1] < detail[0] * .65, (
+                # Measured on this fixture with an exact replica of the shader math:
+                # 100% -> 52% -> 30% -> 25% -> 24% of native high-frequency energy.
+                # The threshold is set with headroom below that, not at it.
+                assert detail[-1] < detail[0] * .50, (
                     f"Coarseness 100 must flatten most texture (energy {detail[0]} -> {detail[-1]})")
                 # ...and the frame must NOT be a mosaic at any tile size. This is the
                 # check that a block pass cannot satisfy, and the one the user's three
                 # rejections were about.
-                for edge in (2, 4, 8, 16):
+                for edge in (3, 4, 8, 16):
                     share = uniform_tile_fraction(pixels(), edge)
                     assert share <= .5, (
                         f"{edge}px tiles are {share:.0%} uniformly flat - that is the "

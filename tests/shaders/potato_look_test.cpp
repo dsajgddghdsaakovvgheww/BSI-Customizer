@@ -114,7 +114,7 @@ Img potato(const Img &src, float coarse, float crush, float dither, float grain)
                     float t[3];
                     px(src, u + float(dx) * 2.f * tx, v + float(dy) * 2.f * ty, t);
                     const float d = ((t[0] - c[0]) * (t[0] - c[0]) + (t[1] - c[1]) * (t[1] - c[1]) + (t[2] - c[2]) * (t[2] - c[2]));
-                    const float w = std::exp(-d / sigma - float(dx * dx + dy * dy) * .35f);
+                    const float w = std::exp(-d / sigma - float(dx * dx + dy * dy) * .20f);
                     for (int k = 0; k < 3; ++k) acc[k] += t[k] * w;
                     wsum += w;
                 }
@@ -152,7 +152,7 @@ int main() {
         }
     // The flattening must be a bilateral (colour-weighted) and not a plain average:
     // a uniform blur has no exp() of the colour distance and destroys edges.
-    if (body.find("float w=exp(-dist/sigma-float(dx*dx+dy*dy)*.35)") == std::string::npos) {
+    if (body.find("float w=exp(-dist/sigma-float(dx*dx+dy*dy)*.20)") == std::string::npos) {
         std::printf("FAIL: the flattening pass is not colour-weighted (unweighted average = blur)\n");
         return 20;
     }
