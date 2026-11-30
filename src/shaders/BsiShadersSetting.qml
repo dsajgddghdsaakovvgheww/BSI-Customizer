@@ -242,23 +242,23 @@ Rectangle {
             next.saturation = 16; next.contrast = 10; next.hdr = 12
             next.sharpen = 24; next.fxaa = 20; next.bloom = 6
         } else if (index === 5) {
-            // "Potato graphic": chunky flat blocks, moderate palette loss, NO dither
-            // and NO grain. Dither and grain are deliberately zero: they are what
-            // made the first two attempts read as "pixelated blur" (v4.1.9 put them on
-            // the pixel grid, v4.1.10 on the block grid — either way they add noise
-            // on top of a mosaic). The block size is what carries the look now.
-            // Coarseness 70 is a 12 px edge: the reference DLL crushes texture
-            // resolution by a fixed factor, so its blocks stay visible at 1080p; a
-            // 5 px edge (the old 40) did not.
-            next.coarseness = 70; next.colordepth = 55
+            // "Potato graphic": FLATTEN SURFACES, KEEP EDGES.
+            // Coarseness is texture-flattening strength (a bilateral pass), not a block
+            // size. Three earlier versions of this preset encoded a mosaic and each was
+            // rejected, most recently as "JUST MADE THE WHOLE SCREEN PIXELATED". A
+            // reference screenshot of real potato graphics has no blockiness at all:
+            // crisp edges, smooth sky, every surface one flat colour. So colour crush
+            // stays LOW (quantising carves contour rings the reference does not show)
+            // and dither/grain stay at 0 - both are additive noise, and noise is
+            // exactly what is being complained about.
+            next.coarseness = 80; next.colordepth = 20
             next.dither = 0; next.grain = 0
         } else if (index === 6) {
-            // "Low-end preset": closer to a shipped game's own lowest setting — more
-            // colour loss, smaller blocks, and the block-space dither/grain that give
-            // a cheap renderer its texture. Both are per-BLOCK, so they vary tile to
-            // tile without putting pixel noise inside a tile.
-            next.coarseness = 55; next.colordepth = 62
-            next.dither = 35; next.grain = 12
+            // "Low-end preset": the same flattening pushed further, plus the hard
+            // banding a cheap renderer shows. Dither breaks the bands up; grain stays
+            // low so it reads as texture rather than static.
+            next.coarseness = 100; next.colordepth = 55
+            next.dither = 40; next.grain = 6
         }
         return next
     }

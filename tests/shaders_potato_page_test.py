@@ -136,18 +136,28 @@ def main():
         r"next\.dither = (\d+); next\.grain = (\d+)", source)
     assert blocks, "each potato preset must set all four passes on contiguous lines"
     assert len(blocks) == 2, f"expected the two potato presets, found {len(blocks)}"
-    # "Potato graphic" is the one the user is shown first and the one that was
-    # rejected twice for being noisy: it must be PURE blocks.
+    # The DEFAULT preset is the one that was rejected three times, so the contract is
+    # about the properties it must hold rather than about block sizes:
+    #   * no dither and no grain - they are additive noise, and noise on top of the
+    #     picture is what "pixelated"/"not potato" complaints were actually about;
+    #   * colour crush LOW - quantising carves contour rings through smooth gradients,
+    #     which a reference potato screenshot does not show at all;
+    #   * coarseness HIGH - it is now the texture-flattening strength, so the default
+    #     must actually flatten. A low value would leave the game looking stock.
     graphic, lowend = blocks[0], blocks[1]
     assert graphic[2] == "0" and graphic[3] == "0", (
         "the Potato graphic preset must leave dither and grain at 0: additive noise on "
-        "top of flat blocks is the 'pixelated blur' the user reported")
-    assert int(graphic[0]) >= 55, (
-        "the Potato graphic preset needs blocks big enough to read as low-resolution at "
-        "1080p; below 55 the edge is under 8 px and it looks undersampled, not potato")
-    # The low-end preset is allowed noise, but only in addition to real blocks.
-    assert int(lowend[0]) >= 45, "the low-end preset must also use real blocks"
-    assert int(lowend[1]) >= int(graphic[1]), (
+        "top of the picture is the 'pixelated' defect the user reported three times")
+    assert int(graphic[1]) <= 35, (
+        "the Potato graphic preset must keep colour crush low; heavy quantisation carves "
+        "contour rings through gradients that real potato graphics keeps smooth")
+    assert int(graphic[0]) >= 60, (
+        "the Potato graphic preset must flatten texture hard enough to be visible; "
+        "coarseness below 60 leaves the game looking close to stock")
+    # The low-end preset is allowed banding and noise, but must still flatten first.
+    assert int(lowend[0]) >= int(graphic[0]), (
+        "the low-end preset must flatten at least as hard as the normal potato preset")
+    assert int(lowend[1]) > int(graphic[1]), (
         "the low-end preset must crush more colour than the normal potato preset")
     print("LIMIT: source contract only; Qt behaviour, GPU pixels and the installed player "
           "are covered by the separate shader tests")

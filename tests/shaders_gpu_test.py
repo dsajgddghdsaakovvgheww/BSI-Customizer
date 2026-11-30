@@ -188,15 +188,17 @@ def main():
             assert after != before, f"spatial shader {index} did not change real framebuffer pixels"
             assert all(after[i] == before[i] for i in range(3, len(after), 4)), "shader must preserve source alpha"
             if index == 10:
-                # Coarseness is the lever for a game whose only sampled texture is ONE
-                # level, and it must build FLAT blocks. The previous assertion here
-                # required detail to fall monotonically, which a gaussian satisfies
-                # and blocks do not — it was enforcing the very blur the user
-                # reported. Measure what the pass claims instead.
+                # Coarseness FLATTENS TEXTURE AND KEEPS EDGES. Three earlier versions of
+                # this assertion demanded FLAT BLOCKS, and each shipped answer was
+                # rejected: a blur (v4.1.8), a speckled mosaic (v4.1.10) and finally
+                # "JUST MADE THE WHOLE SCREEN PIXELATED" (v4.1.11). A reference
+                # screenshot of real potato graphics has no blockiness whatsoever, so
+                # the property to assert is the opposite one: detail must fall while the
+                # frame keeps its structure, and NO tile size may become uniform.
                 def palette(frame):
                     return len({tuple(frame[i:i + 3]) for i in range(0, len(frame), 4)})
 
-                def flat_fraction(frame, edge):
+                def uniform_tile_fraction(frame, edge):
                     flat = total = 0
                     for by in range(0, SIZE - edge + 1, edge):
                         for bx in range(0, SIZE - edge + 1, edge):
@@ -228,15 +230,21 @@ def main():
                     render(values)
                     detail.append(energy_of(pixels()))
                 assert detail[0] == energy_of(native_frame), "0% Coarseness must be the native frame"
-                # Flat blocks, on the production GL pipeline, at every step.
-                for percent in (25, 50, 75, 100):
-                    values = [0] * CONTROLS
-                    values[10] = percent
-                    render(values)
-                    edge = min(SIZE // 2, 1 + round(percent * percent * 23 / 10000))
-                    share = flat_fraction(pixels(), edge)
-                    assert share > .9, ("Coarseness must render flat blocks, not a gradient "
-                                        f"(step {percent}: {share:.2f} flat)")
+                # Texture must fall as the slider rises.
+                for step in range(4, 0, -1):
+                    assert detail[step] < detail[step - 1], (
+                        f"Coarseness must remove texture: step {step} did not fall "
+                        f"({detail[step]} vs {detail[step - 1]})")
+                assert detail[-1] < detail[0] * .65, (
+                    f"Coarseness 100 must flatten most texture (energy {detail[0]} -> {detail[-1]})")
+                # ...and the frame must NOT be a mosaic at any tile size. This is the
+                # check that a block pass cannot satisfy, and the one the user's three
+                # rejections were about.
+                for edge in (2, 4, 8, 16):
+                    share = uniform_tile_fraction(pixels(), edge)
+                    assert share <= .5, (
+                        f"{edge}px tiles are {share:.0%} uniformly flat - that is the "
+                        "pixelated look, not potato graphics")
                 # Colour crush must collapse the palette without touching alpha.
                 values = [0] * CONTROLS
                 values[11] = 100
