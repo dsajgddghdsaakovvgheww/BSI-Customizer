@@ -68,17 +68,33 @@ void exercise(const Run &run){
         }
         return total?flat*100/total:std::size_t(0);
     };
+    // Sum of |difference| between horizontally and vertically adjacent pixels: the
+    // "how much texture is there" number. A flattening pass must make this fall.
+    const auto detail=[&](const Pixels &frame){
+        double t=0;
+        for(UINT y=1;y<height;++y)for(UINT x=1;x<width;++x)for(int c=0;c<3;++c){
+            const UINT o=(y*width+x)*4;
+            t+=std::abs(int(frame[o+std::size_t(c)])-int(frame[o-4+std::size_t(c)]));
+            t+=std::abs(int(frame[o+std::size_t(c)])-int(frame[o-width*4+std::size_t(c)]));
+        }
+        return t;
+    };
     p=Parameters{};p.enabled=true;require(run(textured,p)==textured,"DirectX all-zero must be byte-exact native");
     const auto nativeColours=colours(textured);
-    std::size_t previousFlat=0;
     for(int percent:{25,50,75,100}){
         p=Parameters{};p.enabled=true;p.values[10]=percent;const auto after=run(textured,p);
-        const auto edge=UINT(1+int(std::lround(double(percent)*double(percent)*23.0/10000.0)));
-        const auto flat=flatBlocks(after,edge);
-        require(flat>=previousFlat,"DirectX Coarseness must produce flat blocks, not a gradient");
-        require(flat>90,"DirectX Coarseness left a gradient inside the block: that is a blur");
+        // Coarseness FLATTENS TEXTURE AND KEEPS EDGES. This assertion used to DEMAND
+        // flat blocks, which is how a mosaic got shipped and then rejected by the user
+        // as "JUST MADE THE WHOLE SCREEN PIXELATED". A reference screenshot of real
+        // potato graphics has no blockiness at all, so demanding flat tiles here was
+        // enforcing the defect. Texture must fall instead, and no tile size may become
+        // uniformly flat.
+        require(detail(after)<detail(textured),
+                "DirectX Coarseness must remove texture detail");
+        for(UINT tile:{2u,4u,8u,16u})
+            require(flatBlocks(after,tile)<=50,
+                    "DirectX Coarseness must not quantise the frame to a tile grid (that is the pixelated look)");
         for(UINT c=3;c<bytes;c+=4)require(after[c]==173,"DirectX potato passes must not touch source alpha");
-        previousFlat=flat;
     }
     // Colour crush at full strength keeps 2 bits per channel, so every channel must
     // land on one of the four allowed levels. Counting distinct colours is the wrong
