@@ -89,6 +89,27 @@ double uniformTileFraction(const Img &i, int block) {
     }
     return total ? double(flat) / total : 0.;
 }
+// "Not pixelated" cannot be checked by looking for perfectly UNIFORM tiles: a
+// block pass that samples one point per block gives every block a single colour
+// only if the frame is flat inside it, which noisy texture never is. A 4-px
+// mosaic therefore scored 0% uniform tiles and passed. What a block grid actually
+// produces is a DISCONTINUITY at every block boundary that is absent inside the
+// block, so measure that ratio instead: the mean step across boundaries divided
+// by the mean step inside. A mosaic is >> 1 at its own block size; a bilateral,
+// which has no period at all, stays near 1.
+double blockSeamRatio(const Img &i, int block) {
+    if (block < 2) return 0.;
+    double seam = 0, inside = 0; long seamN = 0, insideN = 0;
+    for (int y = 0; y < i.h; ++y) for (int x = 1; x < i.w; ++x) {
+        double step = 0;
+        for (int k = 0; k < 3; ++k)
+            step += std::abs(i.p[(y * i.w + x) * 3 + k] - i.p[(y * i.w + x - 1) * 3 + k]) / 3.;
+        if (x % block == 0) { seam += step; ++seamN; } else { inside += step; ++insideN; }
+    }
+    if (!seamN || !insideN || inside <= 1e-9) return 0.;
+    return (seam / seamN) / (inside / insideN);
+}
+
 int distinct(const Img &i) {
     std::vector<int> seen;
     for (std::size_t n = 0; n < i.p.size(); n += 3) {
@@ -213,12 +234,25 @@ int main() {
 
     // ---- 3. no block grid (what "pixelated" means) ---------------------------
     const Img shipped = potato(tex, .80f, .20f, 0.f, 0.f);
-    for (int block : {2, 4, 6, 8, 12, 16}) {
+    for (int block : {2, 3, 4, 5, 6, 8, 12, 16}) {
         const double share = uniformTileFraction(shipped, block);
         if (share > .5) {
             std::printf("FAIL: %d-px tiles are %.0f%% uniformly flat — the screen is pixelated again\n",
                         block, share * 100);
             return 23;
+        }
+        // The uniform-tile check above does NOT catch a mosaic that samples one
+        // point per block on textured input: every block then holds one colour but
+        // no block is uniform, so it reads 0% flat. This is the check that does.
+        // Measured: the shipped look stays at 0.95-1.00 across every block size
+        // (it has no period, so a boundary is no different from an interior step).
+        // A 4-px one-point-per-block mosaic measures 1.40. The threshold sits in
+        // that gap rather than next to either edge.
+        const double ratio = blockSeamRatio(shipped, block);
+        if (ratio > 1.15) {
+            std::printf("FAIL: a %d-px block seam is %.2fx the inside step — that is a block grid\n",
+                        block, ratio);
+            return 24;
         }
     }
 
@@ -241,7 +275,8 @@ int main() {
 
     std::printf("PASS: neutral byte-identical; texture energy falls %.0f -> %.0f (texture removed); "
                 "silhouette step kept %.3f -> %.3f (an unweighted average fails this); "
-                "no tile size is uniformly flat (not pixelated); colour crush %d -> %d colours; "
+                "no tile size is uniformly flat and no block seam stands out (not pixelated); "
+                "colour crush %d -> %d colours; "
                 "grain deterministic\n",
                 detail[0], detail[4], before, after, levels[0], levels[4]);
     std::printf("LIMIT: a port of the GLSL block on synthetic frames, not the GPU path; the real "
