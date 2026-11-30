@@ -275,6 +275,34 @@ Rectangle {
     }
     function reset() { draft = presetValues(0) }
     function preset(index) { if (index >= 0 && index <= 6) draft = presetValues(index) }
+    // Coarseness has a dedicated, labelled control under the presets ("Potato
+    // strength"), so the generic list below must NOT draw it a second time. Two
+    // sliders bound to one value is a real defect: it looks like two settings, and
+    // it shipped for one release. The generic list is filtered by this function
+    // rather than by a hardcoded index, so adding a control to Parameters.h can
+    // never silently produce a duplicate again.
+    // A plain function, not a `readonly property`: the page's logic tests run these
+    // functions in a Node VM, and QML-only property syntax cannot be evaluated there.
+    function dedicatedControlKey() { return "coarseness" }
+    function genericControls() {
+        var out = [], skip = dedicatedControlKey()
+        for (var i = 0; i < Engine.controls.length; ++i)
+            if (Engine.controls[i].key !== skip) out.push(Engine.controls[i])
+        return out
+    }
+    // True when the "Potato strength" control above is already rendering `key`.
+    function isDedicated(key) { return key === dedicatedControlKey() }
+    // Plain-language description of what the CURRENT strength does, so the slider is
+    // self-explanatory at any position instead of needing a legend underneath.
+    function potatoStrengthEffect(value) {
+        var v = Number(value || 0)
+        if (v <= 0) return qsTr("Off: the game image is untouched, byte for byte.")
+        if (v < 25) return qsTr("Very light: fine grain on walls and ground softens; edges and the HUD stay sharp.")
+        if (v < 50) return qsTr("Light: textured surfaces start to read as flat colour.")
+        if (v < 70) return qsTr("Clear: surfaces are flat, painted details and wear are gone.")
+        if (v < 90) return qsTr("Strong: the low-end look — flat surfaces, hard edges, no texture. This is what the Potato graphic preset uses.")
+        return qsTr("Maximum: as flat as this pass can make it. Edges stay sharp; nothing breaks into blocks.")
+    }
     // A newer shader Save also invalidates the review stamp, without rebuilding
     // the eligibility combo. The next confirmation must use a fresh preview.
     function previewResolution(key, mode, savedConfiguration) { return Engine.previewPotato(mode) }
@@ -590,8 +618,17 @@ Rectangle {
                             onMoved: page.setValue("coarseness", Math.round(value))
                         }
                         Text {
+                            objectName: "shaderPotatoCoarsenessEffect"
                             Layout.fillWidth: true; wrapMode: Text.Wrap
-                            text: qsTr("Flattens surfaces into flat colour and keeps edges sharp — the whole screen is never pixelated. 0: untouched · 50: light · 80: the Potato graphic preset · 100: strongest.")
+                            // What the slider is DOING at its current value, not a
+                            // static legend: a slider with a fixed caption leaves the
+                            // user guessing where the useful range is.
+                            text: page.potatoStrengthEffect(Math.round(potatoStrengthSlider.value))
+                            color: page.bsiTheme.colors.primary20; font: page.bsiTheme.fonts.bodySmall
+                        }
+                        Text {
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            text: qsTr("Flattens surfaces into flat colour and keeps edges sharp — the screen is never pixelated. 0 untouched · 25 light · 50 clear · 80 the Potato graphic preset · 100 strongest. Save changes to apply.")
                             color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                         }
                     }
@@ -750,7 +787,10 @@ Rectangle {
                     }
                     Rectangle { Layout.fillWidth: true; height: 1; color: page.bsiTheme.colors.seperator }
                     Repeater {
-                        model: Engine.controls
+                        // Filtered: Coarseness is drawn by the "Potato strength" control
+                        // under the presets. Listing it here as well produced two
+                        // sliders for one setting.
+                        model: page.genericControls()
                         delegate: Native.UiColumnLayout {
                             id: group
                             property var controlData: modelData

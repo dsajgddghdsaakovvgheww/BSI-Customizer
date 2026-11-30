@@ -84,6 +84,10 @@ function build(initial) {
     function presetIndexNow() { return selectedPreset(); }
     ${takeFunction("preset")}
     ${takeFunction("reset")}
+    ${takeFunction("dedicatedControlKey")}
+    ${takeFunction("genericControls")}
+    ${takeFunction("isDedicated")}
+    ${takeFunction("potatoStrengthEffect")}
     ${takeFunction("fInitUi")}
     var SAVE_REVIEWS_DRAFT = ${/visitPotatoOverrides\(true\)/.test(saveBody)};
     var SAVE_REVIEWS_SAVED = ${/visitPotatoOverrides\(false\)/.test(saveBody)};
@@ -205,9 +209,61 @@ for (const [label, initial] of scenarios) {
     "reset must clear a hand-set Coarseness");
 }
 
+// 7. ONE SLIDER PER SETTING. The generic control list must not draw Coarseness a
+//    second time: for one release the page showed "Potato strength" under the
+//    presets AND "Coarseness" at the bottom, both bound to the same value. Two
+//    sliders for one setting is indistinguishable from two settings.
+{
+  const page = build(saved());
+  vm.runInContext("fInitUi()", page);
+  const keys = read(page, "Engine.controls.map(function(c){return c.key})");
+
+  const generic = read(page, "genericControls().map(function(c){return c.key})");
+  assert.equal(generic.filter((k) => k === "coarseness").length, 0,
+    "the generic list must NOT include Coarseness: it has a dedicated slider above");
+  assert.equal(read(page, "isDedicated(\"coarseness\")"), true,
+    "Coarseness must be reported as having a dedicated control");
+
+  // Nothing is lost: every other control is still in the generic list, exactly once.
+  // The mock carries a subset of Parameters.h (five controls); the property under
+  // test is "the dedicated one disappears and nothing else does", so compare against
+  // the mock's own list rather than a hardcoded copy of the real one.
+  // NOTE: arrays produced inside the VM are not deep-equal to host arrays (different
+  // realm, different Array prototype), and assert.deepEqual reports that as a failure
+  // whose diff looks identical. Compare a primitive projection instead.
+  const expected = keys.filter((k) => k !== "coarseness");
+  assert.equal(generic.join(","), expected.join(","),
+    `filtering must drop exactly Coarseness and keep the rest in order: `
+    + `${generic.join(",")} vs ${expected.join(",")}`);
+  assert.equal(new Set(generic).size, generic.length, "the generic list must have no duplicates");
+
+  // Total on-screen sliders = dedicated (1) + generic (n-1) = one per control.
+  assert.equal(generic.length + 1, keys.length,
+    "each control must appear on the page exactly once");
+}
+
+// 8. The effect readout must be honest at every position, including the ends.
+{
+  const page = build(saved());
+  vm.runInContext("fInitUi()", page);
+  const at = (v) => String(read(page, `potatoStrengthEffect(${v})`));
+  assert.match(at(0), /untouched/i, "0 must say the image is untouched");
+  assert.match(at(100), /sharp/i, "100 must still promise sharp edges");
+  for (const v of [10, 35, 60, 80, 100]) {
+    const text = at(v);
+    assert.ok(!/pixelat/i.test(text), `the text at ${v} must never promise pixelation: ${text}`);
+    assert.ok(text.length > 20, `the text at ${v} must say something specific`);
+  }
+  // Strictly increasing severity, so the caption cannot contradict the slider.
+  const seen = new Set([at(5), at(30), at(55), at(75), at(95)]);
+  assert.equal(seen.size, 5, "each band of the slider must have its own description");
+}
+
 console.log("PASS: the page's real JS applies the automatic Potato driver review on open and Save, "
   + "never enables Potato by itself, keeps an unchanged draft clean, and reports it truthfully; "
   + "each potato slider drives its effect directly, a hand-set value reports Preset = Custom and is "
-  + "never snapped back, and only choosing a preset or Reset overwrites it");
+  + "never snapped back, and only choosing a preset or Reset overwrites it; Coarseness "
+  + "appears exactly once (its dedicated slider) while every other control keeps its row, "
+  + "and the strength caption is distinct and honest at every band");
 console.log("LIMIT: runs the page's functions in a Node VM with a mocked Engine; Qt controls, "
   + "GPU pixels and the installed player are covered by the separate shader tests");

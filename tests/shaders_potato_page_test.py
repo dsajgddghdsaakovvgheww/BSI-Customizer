@@ -172,6 +172,19 @@ def main():
         "the low-end preset must flatten at least as hard as the normal potato preset")
     assert int(lowend[1]) > int(graphic[1]), (
         "the low-end preset must crush more colour than the normal potato preset")
+    # ONE SLIDER PER SETTING. The generic control list must be FILTERED, or the page
+    # draws Coarseness twice (once as "Potato strength" and again as "Coarseness"),
+    # which is exactly what shipped for one release. The logic test proves the filter
+    # function is correct; this proves the page actually USES it - a distinction that
+    # a negative control caught, because reverting the Repeater model alone changed
+    # nothing in the runtime check.
+    assert "model: page.genericControls()" in source, \
+        "the generic slider list must use the filtered model, not Engine.controls"
+    assert "model: Engine.controls" not in source, \
+        "an unfiltered Engine.controls list would draw Coarseness a second time"
+    assert 'function dedicatedControlKey() { return "coarseness" }' in source, \
+        "the dedicated control must be named in one place"
+
     # The Potato knob must be a REAL slider bound to the same value as the
     # per-control one, not a decorative duplicate: a second setting would let the
     # page show two different strengths at once.
