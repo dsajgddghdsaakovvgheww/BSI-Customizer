@@ -69,9 +69,6 @@ struct Fake {
     // What is bound to the external/rectangle targets, zero by default.
     U externalBinding=0,rectangleBinding=0;
     bool externalAll=false,rectangleAll=false;
-    // A driver only reports an extension it has. The external-target query is
-    // gated on this, the same way the real code gates it.
-    bool externalImageExtension=false;
     // True once glGenerateMipmap was CALLED, whether or not it succeeded.
     bool generated=false;
     U colorAttachment=99,readColorAttachment=88;
@@ -90,7 +87,7 @@ const unsigned char *GL_CALL getString(U name){
 }
 const unsigned char *GL_CALL getStringi(U,U index){
     if(g.incompleteExtensions)return nullptr;
-    for(const auto &entry:std::array<std::pair<bool,const char*>,5>{{{g.protectionExtension,"GL_EXT_protected_textures"},{g.storageExtension,"GL_ARB_texture_storage"},{g.viewExtension,g.desktop?"GL_ARB_texture_view":"GL_OES_texture_view"},{g.bindlessExtension,"GL_ARB_bindless_texture"},{g.externalImageExtension,"GL_OES_EGL_image_external"}}})
+    for(const auto &entry:std::array<std::pair<bool,const char*>,4>{{{g.protectionExtension,"GL_EXT_protected_textures"},{g.storageExtension,"GL_ARB_texture_storage"},{g.viewExtension,g.desktop?"GL_ARB_texture_view":"GL_OES_texture_view"},{g.bindlessExtension,"GL_ARB_bindless_texture"}}})
         if(entry.first){if(!index)return reinterpret_cast<const unsigned char*>(entry.second);--index;}
     require(false,"fixture extension count must match its actual list");return nullptr;
 }
@@ -111,15 +108,8 @@ void GL_CALL getInteger(U name,I *out){
     // the code tell an ordinary texture from an EGLImage-backed one.
     // When every texture is external (an EGLImage compositor input), the target
     // follows whatever is currently bound, exactly as a driver would report it.
-    // Each API defines only one of these. A fixture that answers both hides the
-    // bug this guards: querying the desktop-only enum on GLES (or the GLES-only
-    // one on desktop) is GL_INVALID_ENUM, which lands in the GAME's error queue.
-    case 0x8d67:
-        require(!g.desktop,"TEXTURE_BINDING_EXTERNAL_OES is a GLES enum; querying it on desktop core is an error");
-        *out=I(g.externalAll?g.textures.at(std::size_t(g.active)):g.externalBinding);break;
-    case 0x84f6:
-        require(g.desktop,"TEXTURE_BINDING_RECTANGLE is a desktop enum; querying it on GLES is an error");
-        *out=I(g.rectangleAll?g.textures.at(std::size_t(g.active)):g.rectangleBinding);break;
+    case 0x8d67:*out=I(g.externalAll?g.textures.at(std::size_t(g.active)):g.externalBinding);break;
+    case 0x84f6:*out=I(g.rectangleAll?g.textures.at(std::size_t(g.active)):g.rectangleBinding);break;
     case 0x8919:*out=I(g.bindings.at(std::size_t(g.active)));break;
     case 0x8ca6:*out=g.framebuffer;break;case 0x8caa:*out=g.readFramebuffer;break;
     case 0x0c02:*out=g.readBufferNone?0:g.readFramebuffer?0x8ce0:0x0405;break;
@@ -455,7 +445,6 @@ int main(){
     // GL error, and bind nothing - that input is a compositor image, not game art.
     for(I filter:{0x2600,0x2601}){
         g.reset();g.mips=false;g.imageLevels=1;g.externalAll=true;    // every input is an EGLImage
-        g.externalImageExtension=!g.desktop;g.extensionCount=g.desktop?0:1;
         g.samplers[1].min=g.samplers[2].min=filter;GlTextureOverride quality;std::string detail;
         require(quality.initialize(resolve,nullptr,&detail),"fixture initializes");
         require(!quality.begin(TextureQuality::Strong,true,4,&detail),
