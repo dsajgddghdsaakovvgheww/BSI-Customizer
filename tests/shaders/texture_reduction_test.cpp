@@ -173,6 +173,86 @@ int main() {
         std::printf("PASS: reduction stops before the image collapses.\n");
     }
 
+    // ---- 6. generating a chain for a texture that stores ONE level ---------
+    // This is the path that matters for the reported failure. Biasing needs
+    // coarser levels to already exist; generating them does not, needs no FBO
+    // and no readback, and leaves the game's base image untouched. It is the
+    // same destination the reference DLL reaches, from the opposite side.
+    {
+        TextureSampling source;
+        const auto plan = planMipmapGeneration(TextureQuality::Strong, singleLevelTexture(), source, 100);
+        check(plan.decision == TextureReductionDecision::GeneratedInPlace,
+              "a qualified single-level texture must be eligible for in-place generation");
+        // Strong 100% is the DLL's +3.0, so the client asks for the 1/8 level.
+        check(plan.factor == 8, "Strong 100% asks for the same 1/8 level the DLL biases to");
+        // 256x256 holds 9 levels (256,128,64,32,16,8,4,2,1).
+        check(plan.levels == 9, "256x256 must generate all nine levels the image can hold");
+        std::printf("PASS: a single-level texture can have its missing levels generated, "
+                    "reaching the DLL's 1/%u without a copy.\n", plan.factor);
+    }
+
+    // The real game's textures are small. A 64x64 texture is the documented
+    // minimum edge, and it must still work: 7 levels, and the DLL's 1/8 is
+    // exactly 8 texels, which exists.
+    {
+        TextureSampling source;
+        auto small = singleLevelTexture();
+        small.width = 64;
+        small.height = 64;
+        const auto plan = planMipmapGeneration(TextureQuality::Strong, small, source, 100);
+        check(plan.decision == TextureReductionDecision::GeneratedInPlace, "64x64 must qualify");
+        check(plan.levels == 7, "64x64 holds seven levels, not one");
+        check(plan.factor == 8, "64x64 at Strong 100% still asks for 1/8");
+        // Below the minimum edge it is refused, not silently attempted.
+        small.width = 63;
+        check(planMipmapGeneration(TextureQuality::Strong, small, source, 100).decision
+                  == TextureReductionDecision::NoReductionPossible,
+              "an image under the minimum edge must be refused");
+        std::printf("PASS: the small textures the game actually uses qualify; under 64px it refuses.\n");
+    }
+
+    // Strength below one whole level generates nothing, for the same reason it
+    // copies nothing: a fractional level cannot exist.
+    {
+        TextureSampling source;
+        check(!planMipmapGeneration(TextureQuality::Strong, singleLevelTexture(), source, 25).planned(),
+              "Strong 25% is under one whole level and must plan nothing");
+        check(!planMipmapGeneration(TextureQuality::Strong, singleLevelTexture(), source, 0).planned(),
+              "0% must plan nothing");
+        auto native = singleLevelTexture();
+        check(planMipmapGeneration(TextureQuality::Native, native, source, 100).decision
+                  == TextureReductionDecision::Disabled,
+              "Native mode must plan nothing");
+        std::printf("PASS: generation obeys the same strength table as the copy path.\n");
+    }
+
+    // Every refusal that protects the player still applies to generation. It is
+    // the same proof object, so this is a check that the new path did not
+    // accidentally skip one, not a re-test of the gate logic.
+    {
+        TextureSampling source;
+        const auto expectRefused = [&](const char *what, TextureReductionProof proof) {
+            check(!planMipmapGeneration(TextureQuality::Strong, proof, source, 100).planned(), what);
+        };
+        auto protectedTexture = singleLevelTexture();
+        protectedTexture.protectedContent = true;
+        expectRefused("protected content must never be generated", protectedTexture);
+        auto unowned = singleLevelTexture();
+        unowned.resourceOwnershipProven = false;
+        expectRefused("an unowned texture must never be generated", unowned);
+        auto ui = singleLevelTexture();
+        ui.use = TextureUse::UserInterface;
+        expectRefused("UI textures must never be generated", ui);
+        auto unreviewed = singleLevelTexture();
+        unreviewed.externalOverridesReviewed = false;
+        expectRefused("unreviewed driver overrides must refuse", unreviewed);
+        auto comparison = source;
+        comparison.comparison = true;
+        check(!planMipmapGeneration(TextureQuality::Strong, singleLevelTexture(), comparison, 100).planned(),
+              "comparison sampling must refuse");
+        std::printf("PASS: generation inherits every protection from the same proof.\n");
+    }
+
     if (failures) {
         std::printf("\n%d CHECK(S) FAILED\n", failures);
         return 1;

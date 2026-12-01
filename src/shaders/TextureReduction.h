@@ -52,7 +52,13 @@ enum class TextureReductionDecision {
     // small to reduce without destroying it.
     NoReductionPossible,
     // The renderer cannot read or blit the level back (no FBO/blit path).
-    UnsupportedReadback
+    UnsupportedReadback,
+    // A chain can be GENERATED IN PLACE (glGenerateMipmap) with no copy, no FBO
+    // and no readback. This is the only path that works for a texture that
+    // stores one level, because generating a chain needs nothing the texture
+    // does not already have - unlike biasing, which needs coarser levels to
+    // already exist. The game's base image is never modified.
+    GeneratedInPlace
 };
 
 struct TextureReduction {
@@ -139,6 +145,77 @@ inline TextureReduction planTextureReduction(TextureQuality mode, const TextureR
     return plan;
 }
 
+// Generating a chain in place. Separate from planTextureReduction above because
+// it answers a different question: not "how coarse can I copy this?" but "may I
+// let the driver fill in the levels the game never uploaded?". It is the
+// technique the reference DLL relies on - a positive LOD bias only picks a
+// coarser level if one EXISTS - reached from the other side: we make the levels
+// exist instead of refusing because they do not.
+//
+// The base image is untouched. glGenerateMipmap reads level 0 and writes levels
+// 1..n; a game that never samples them today loses nothing, and a game that
+// does gets the same image it would have got had it uploaded a chain.
+//
+// generateAvailable is the caller's proof that glGenerateMipmap exists, that the
+// format is one the driver will filter (the spec permits GENERATE_MIPMAP_HINT
+// to be ignored for compressed and some float formats), and that the texture is
+// not immutable - on an immutable texture the level count is fixed at creation
+// and generating would either fail or silently do nothing.
+inline TextureReduction planMipmapGeneration(TextureQuality mode, const TextureReductionProof &proof,
+                                            const TextureSampling &source, int strength = 100) {
+    TextureReduction plan;
+    plan.width = proof.width;
+    plan.height = proof.height;
+    const auto refuse = [&](TextureReductionDecision why) {
+        plan.decision = why;
+        plan.factor = 1;
+        plan.levels = 1;
+        return plan;
+    };
+    if (mode == TextureQuality::Native) return plan;
+    if (mode != TextureQuality::Light && mode != TextureQuality::Strong)
+        return refuse(TextureReductionDecision::InvalidMode);
+    if (strength < 0 || strength > 100) return refuse(TextureReductionDecision::InvalidStrength);
+    if (!strength) return plan;
+
+    if (!canRoute(proof.renderer, proof.gameSurfaceIdentified, true, proof.requested))
+        return refuse(TextureReductionDecision::UnidentifiedRenderer);
+    if (proof.use != TextureUse::SampledColor || !proof.resourceOwnershipProven)
+        return refuse(TextureReductionDecision::UnqualifiedResource);
+    if (proof.protectedContent) return refuse(TextureReductionDecision::ProtectedContent);
+    if (!proof.externalOverridesReviewed) return refuse(TextureReductionDecision::ExternalOverridesUnverified);
+    if (source.comparison || source.anisotropic || source.customReduction || source.unnormalizedCoordinates)
+        return refuse(TextureReductionDecision::UnsupportedSampling);
+    if (!std::isfinite(source.minimumLod) || !std::isfinite(source.maximumLod) || !std::isfinite(source.lodBias)
+        || source.minimumLod < 0 || source.maximumLod < source.minimumLod)
+        return refuse(TextureReductionDecision::InvalidSampling);
+
+    if (!proof.singleLevelVerified) return refuse(TextureReductionDecision::UnsupportedDescriptor);
+    if (proof.width == 0 || proof.height == 0) return refuse(TextureReductionDecision::UnsupportedDescriptor);
+    if (proof.width < proof.minimumEdge || proof.height < proof.minimumEdge)
+        return refuse(TextureReductionDecision::NoReductionPossible);
+
+    const float requested = (mode == TextureQuality::Light ? 1.5f : 3.f) * float(strength) / 100.f;
+    if (!(requested >= 1.f)) return refuse(TextureReductionDecision::NoReductionPossible);
+    std::uint32_t lod = static_cast<std::uint32_t>(std::floor(requested));
+    lod = (std::min)(lod, std::uint32_t{3});
+    while (lod > 0 && ((proof.width >> lod) < 1 || (proof.height >> lod) < 1)) --lod;
+    if (lod == 0) return refuse(TextureReductionDecision::NoReductionPossible);
+    // The driver can only generate down to 1x1; stop before asking for more
+    // levels than the image can hold, or the whole call is wasted.
+    std::uint32_t levels = 1;
+    for (std::uint32_t w = proof.width, h = proof.height; (w > 1 || h > 1) && levels < 16; ++levels) {
+        w = w > 1 ? w / 2 : 1;
+        h = h > 1 ? h / 2 : 1;
+    }
+    if (levels < 2) return refuse(TextureReductionDecision::NoReductionPossible);
+
+    plan.factor = std::uint32_t{1} << lod;
+    plan.levels = levels;
+    plan.decision = TextureReductionDecision::GeneratedInPlace;
+    return plan;
+}
+
 inline const char *textureReductionDiagnostic(TextureReductionDecision decision) {
     switch (decision) {
     case TextureReductionDecision::Applied:
@@ -156,6 +233,7 @@ inline const char *textureReductionDiagnostic(TextureReductionDecision decision)
     case TextureReductionDecision::ChainAlreadyExists: return "The resource already stores a mip chain; the sampler path is used instead.";
     case TextureReductionDecision::NoReductionPossible: return "The image is too small or the requested level too coarse to reduce without destroying it.";
     case TextureReductionDecision::UnsupportedReadback: return "This renderer cannot read or blit the level back; native sampling retained.";
+    case TextureReductionDecision::GeneratedInPlace: return "The driver can fill in the coarser levels this texture is missing; the game's own base image is not modified.";
     }
     return "Unknown texture-reduction decision; native sampling retained.";
 }

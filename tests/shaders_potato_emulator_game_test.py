@@ -301,7 +301,7 @@ class EmulatedGame:
         gl["DeleteShader"](fragment)
         return program
 
-    def _material(self):
+    def _material(self, single_level=False):
         gl = self.gl
         texture = U()
         gl["GenTextures"](1, C.byref(texture))
@@ -310,7 +310,15 @@ class EmulatedGame:
         data = material_pixels(MATERIAL)
         buffer = (C.c_ubyte * len(data)).from_buffer_copy(data)
         gl["TexImage2D"](GL_TEXTURE_2D, 0, 0x8058, MATERIAL, MATERIAL, 0, 0x1908, 0x1401, buffer)
-        gl["GenerateMipmap"](GL_TEXTURE_2D)  # the game asset pipeline, not Potato
+        self.single_level = single_level
+        if single_level:
+            # Exactly what the player's game uploads: ONE level, no chain. Before
+            # this change Potato refused every such texture and bound nothing at
+            # every strength - the reported "potato strengthens does nothing".
+            # The min filter is therefore base-only, as a game must use for it.
+            self.mode = "linear"
+        else:
+            gl["GenerateMipmap"](GL_TEXTURE_2D)  # the game asset pipeline, not Potato
         for key, value in ((0x2800, 0x2601), (0x2801, material_filter(self.mode)),
                            (0x2802, 0x812F), (0x2803, 0x812F)):
             gl["TexParameteri"](GL_TEXTURE_2D, key, value)
@@ -620,6 +628,61 @@ def main():
         evidence["modes"][mode] = {"materialMinFilter": hex(material_filter(game.mode)),
                                    "nativeEnergy": native_energy,
                                    "strengthEnergy": {str(k): v for k, v in results.items()}}
+
+    # ---------------------------------------------------------------------
+    # THE REPORTED FAILURE, EXACTLY.
+    # A game texture with ONE stored level - what Free Fire uploads here. Before
+    # this change, every strength bound nothing, because a positive LOD bias can
+    # only read a coarser level that already exists. Potato now generates the
+    # missing levels in place, which needs no copy, FBO or readback.
+    # ---------------------------------------------------------------------
+    build_adapter(adapter_path)
+    adapter = C.CDLL(str(adapter_path))
+    api("bsi_game_potato_initialize", I, resolve_type, P, C.c_char_p, I)
+    api("bsi_game_claim_presentation", I, C.c_char_p, I)
+    api("bsi_game_observe_compositor", U, C.c_char_p, I)
+    api("bsi_game_begin", U, I, I, U, I, I, C.c_char_p, I)
+    api("bsi_game_end", None)
+    assert adapter.bsi_game_potato_initialize(resolver, None, message, len(message)), message.value.decode()
+    assert adapter.bsi_game_claim_presentation(message, len(message)), message.value.decode()
+    gl["PixelStorei"](0x0D05, 1)
+
+    single = EmulatedGame(gl)
+    gl["ActiveTexture"](GL_TEXTURE0)
+    gl["BindTexture"](GL_TEXTURE_2D, single.material)
+    # Re-author the SAME texture as a one-level asset, the way the game does.
+    data = material_pixels(MATERIAL)
+    buffer = (C.c_ubyte * len(data)).from_buffer_copy(data)
+    gl["TexImage2D"](GL_TEXTURE_2D, 0, 0x8058, MATERIAL, MATERIAL, 0, 0x1908, 0x1401, buffer)
+    gl["TexParameteri"](GL_TEXTURE_2D, 0x2801, 0x2601)   # base-only min filter
+    gl["TexParameteri"](GL_TEXTURE_2D, 0x2800, 0x2601)
+    single.single_level = True
+    single.mode = "linear"
+    for sampler in (single.sampler, single.texture_sampler):
+        gl["SamplerParameteri"](sampler, 0x2801, 0x2601)
+    gl["BindSampler"](0, 0)
+
+    native_single = single.read()
+    native_single_energy = detail_energy(native_single)
+    generated = {}
+    for strength in (0, 50, 100):
+        present = single.present(harness, "strong", strength, message)
+        pixels = single.read()
+        energy = detail_energy(pixels)
+        generated[strength] = energy
+        status = message.value.decode()
+        if strength == 0:
+            assert present["scene"] == 0 and pixels == native_single, \
+                "0% must leave a one-level game texture exactly native"
+        else:
+            assert present["scene"] > 0, (
+                f"a ONE-LEVEL game texture at {strength}% affected no sampler. Status: {status}")
+            assert energy < native_single_energy, (
+                f"a ONE-LEVEL game texture at {strength}% produced no visible reduction "
+                f"(energy {energy} vs native {native_single_energy}). Status: {status}")
+    assert gl["GetError"]() == 0, "single-level generation must not leave a GL error"
+    print(f"EMULATED-GAME: ONE-LEVEL game texture now reduces at 50% and 100% "
+          f"(energy {native_single_energy} -> {generated[50]} / {generated[100]})")
 
     adapter.bsi_game_release()
     if artifact_dir:

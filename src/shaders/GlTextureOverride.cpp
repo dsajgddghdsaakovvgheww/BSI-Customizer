@@ -1,4 +1,5 @@
 #include "GlTextureOverride.h"
+#include "TextureReduction.h"
 #include "GlTextureQuality.h"
 #include <algorithm>
 #include <array>
@@ -76,6 +77,7 @@ struct GlTextureOverride::Impl {
     GL_FUNCTION(void,SamplerParameterf,(U,U,F))
     GL_FUNCTION(void,SamplerParameterfv,(U,U,const F*))
     GL_FUNCTION(void,BindSampler,(U,U))
+    GL_FUNCTION(void,GenerateMipmap,(U))
 #undef GL_FUNCTION
     bool ready=false,es=false,anisotropic=false,srgbDecode=false,minmax=false,protectedTextures=false;
     bool immutableFormatQuery=false,immutableLevelsQuery=false,viewLevelsQuery=false,namedImageQueries=false,drawWritesReady=false;
@@ -103,7 +105,12 @@ struct GlTextureOverride::Impl {
     }
     std::map<std::array<F,17>,U> cache;
     int cacheStrength=-1;TextureQuality cacheMode=TextureQuality::Native;
-    void clearCache(){for(const auto &entry:cache)DeleteSamplers(1,&entry.second);cache.clear();}
+    // In-place generation is a WRITE to the game's texture, so it is done once
+    // per (texture, strength, mode), not per draw. A texture already refreshed
+    // at this setting is not rewritten; a strength change rewrites it once.
+    int generatedStrength=-1;TextureQuality generatedMode=TextureQuality::Native;
+    std::vector<U> generatedTextures;
+    void clearCache(){for(const auto &entry:cache)DeleteSamplers(1,&entry.second);cache.clear();generatedTextures.clear();}
     struct Binding {U unit,original;};
     std::vector<Binding> changed;
     bool extension(const char *needle){
@@ -121,6 +128,18 @@ struct GlTextureOverride::Impl {
             g.ActiveTexture(U(active));
         }
     };
+    // A texture refreshed at this exact setting is not regenerated. Generation
+    // is a write to the game's object, so repeating it every draw would be both
+    // wasted work and a needless race with the game's own uploads.
+    bool generationFresh(U texture,TextureQuality mode,int strength)const{
+        return generatedMode==mode&&generatedStrength==strength
+            &&std::find(generatedTextures.begin(),generatedTextures.end(),texture)!=generatedTextures.end();
+    }
+    void noteGenerated(U texture,TextureQuality mode,int strength){
+        if(generatedMode!=mode||generatedStrength!=strength){generatedTextures.clear();generatedMode=mode;generatedStrength=strength;}
+        // Bounded: a game with thousands of textures must not grow this forever.
+        if(generatedTextures.size()<4096&&!generationFresh(texture,mode,strength))generatedTextures.push_back(texture);
+    }
     void restoreBindings()noexcept{
         for(const auto &binding:changed)BindSampler(binding.unit,binding.original);
         changed.clear();
@@ -266,6 +285,10 @@ bool GlTextureOverride::initialize(ResolveGl resolve,void *user,std::string *err
     LOAD(GetTexLevelParameteriv);LOAD(GetTexParameteriv);LOAD(GetTexParameterfv);
     LOAD(GetSamplerParameteriv);LOAD(GetSamplerParameterfv);LOAD(GetFramebufferAttachmentParameteriv);
     LOAD(GenSamplers);LOAD(DeleteSamplers);LOAD(SamplerParameteri);LOAD(SamplerParameterf);LOAD(SamplerParameterfv);LOAD(BindSampler);
+    // OPTIONAL. Chain generation is the only route that works for a texture
+    // storing a single level, but the sampler path never needed it, so its
+    // absence must degrade to "cannot generate", never to a failed initialize().
+    g.GenerateMipmap=reinterpret_cast<Impl::GenerateMipmapType>(resolve("glGenerateMipmap",user));
 #undef LOAD
     // Optional to the older draw-only contract. Without it, transfer capture
     // fails closed but the existing qualified private-sampler path still works.
@@ -607,6 +630,7 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
     }
     unsigned samplers=0,bound=0,feedback=0,noChain=0,descriptor=0,replacementFailure=0;
     unsigned skippedNoLocation=0,skippedUnitRange=0,skippedSharedUnit=0,skippedUnboundUnit=0;
+    unsigned generatedCount=0;
     // Texture units the program actually decodes to, whether or not the draw
     // happens to leave a texture bound there. When this is 0 the shader genuinely
     // samples nothing and "NoSampler" is the literal truth; when it is non-zero
@@ -643,11 +667,48 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
             if(!texture){++skippedUnboundUnit;continue;}
             ++bound;if(g.attached(U(texture))){++feedback;continue;}
             I minimumFilter=0;g.integer(U(original),0x2801,&minimumFilter);
-            const auto mip=g.inspectMips(minimumFilter);const I levels=mip.levels;
+            auto mip=g.inspectMips(minimumFilter);I levels=mip.levels;
             if(minimumFilter==0x2600||minimumFilter==0x2601)++mipRefusals[static_cast<std::size_t>(Impl::MipRefusal::BaseOnlyFilter)];
             if(levels<2){
-                if(!noChain)firstMipRefusal=mip;
-                ++noChain;++mipRefusals[static_cast<std::size_t>(mip.refusal)];continue;
+                // The refusals above were the whole reason this never fired in
+                // game: the game uploads ONE level, and a positive LOD bias can
+                // only pick a coarser level that already exists. So build the
+                // ones that are missing. glGenerateMipmap reads level 0 and
+                // writes the smaller levels; no copy, no FBO, no readback, and
+                // the game's own base image is not modified. This reaches the
+                // same place the reference DLL reaches - it just makes the
+                // levels exist instead of assuming they do.
+                TextureReductionProof gen;gen.renderer=g.es?Renderer::OpenGLES:Renderer::OpenGL;
+                gen.use=TextureUse::SampledColor;gen.gameSurfaceIdentified=gen.resourceOwnershipProven=true;
+                gen.externalOverridesReviewed=reviewed;gen.protectedContent=g.protectedTextures&&mip.refusal==Impl::MipRefusal::Protection;
+                gen.singleLevelVerified=mip.refusal==Impl::MipRefusal::SingleLevel||mip.refusal==Impl::MipRefusal::BaseOnlyFilter;
+                gen.width=U(mip.width);gen.height=U(mip.height);gen.minimumEdge=64;
+                GlQualitySampler genSource;genSource.minimumFilter=minimumFilter;
+                const auto current=g.readSampler(U(original));
+                genSource.minimumLod=current.lo;genSource.maximumLod=current.hi;genSource.lodBias=current.bias;
+                genSource.comparisonMode=current.compare;genSource.maximumAnisotropy=current.anisotropy;
+                TextureSampling genSampling;genSampling.minimumLod=current.lo==-1000.f?0.f:current.lo;
+                genSampling.maximumLod=current.hi;genSampling.lodBias=current.bias;
+                genSampling.comparison=current.compare!=0;genSampling.anisotropic=current.anisotropy>1;
+                genSampling.customReduction=g.minmax&&current.reduction!=0x9367;
+                if(g.GenerateMipmap&&gen.singleLevelVerified){
+                    const auto generated=planMipmapGeneration(mode,gen,genSampling,strength);
+                    if(generated.decision==TextureReductionDecision::GeneratedInPlace&&!g.generationFresh(U(texture),mode,strength)){
+                        // The texture is ALREADY bound to this unit - it was read
+                        // from GL_TEXTURE_BINDING_2D there - so there is nothing to
+                        // rebind and no state to disturb. Generate, then let the
+                        // NORMAL sampler path below run against the now-complete
+                        // chain. The texture object is the game's; only the levels
+                        // it never uploaded are added.
+                        g.GenerateMipmap(texture2d);
+                        g.noteGenerated(U(texture),mode,strength);
+                        mip=g.inspectMips(minimumFilter);levels=mip.levels;++generatedCount;
+                    }
+                }
+                if(levels<2){
+                    if(!noChain)firstMipRefusal=mip;
+                    ++noChain;++mipRefusals[static_cast<std::size_t>(mip.refusal)];continue;
+                }
             }
             Sampler sampler=g.readSampler(U(original));
             // GLES extension-only border/mirror-clamp state is not part of our
@@ -677,6 +738,10 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
             *detail=g.changed.empty()?"Depth-independent Potato inspected this owned game draw but found no eligible mipmapped color sampler; native sampling retained.":"Depth-independent Potato prepared private coarser-mip samplers for this qualified game draw; original bindings restore after this draw. Opaque mipmapped HUD/RGB data maps may also change. Not measured game pixels/FPS.";
         else *detail=g.changed.empty()?"No qualified scene-color mip sampler in this game draw; native sampling retained.":"Potato prepared private coarser-mip samplers for an owned game scene draw; original bindings restore immediately afterward. This is not a measurement of game output or FPS.";
     }
+    if(detail&&g.changed.empty()&&generatedCount){
+        *detail+=std::string(" Mip chain generation ran ") + std::to_string(generatedCount)
+            + " time(s) but no sampler was replaced afterwards; that is a descriptor/policy refusal on a complete chain, not a missing-level refusal.";
+    }
     if(detail&&!g.changed.empty()){
         // Surface the accepted base-only descriptors too: without this, a
         // successful Save looks identical to one that only met mipmapped
@@ -690,7 +755,7 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
     }
     if(detail&&g.changed.empty()){
         char counts[640]{};
-        std::snprintf(counts,sizeof(counts)," sampler2D slots=%u; units decoded=%u (no-location=%u, out-of-range=%u, shared=%u, unbound=%u); bound textures=%u; draw-attachment feedback=%u; ineligible mip/color/protection=%u; sampler-policy refusals=%u; private-sampler failures=%u.",samplers,decodedUnits,skippedNoLocation,skippedUnitRange,skippedSharedUnit,skippedUnboundUnit,bound,feedback,noChain,descriptor,replacementFailure);
+        std::snprintf(counts,sizeof(counts)," sampler2D slots=%u; units decoded=%u (no-location=%u, out-of-range=%u, shared=%u, unbound=%u); bound textures=%u; mip chains generated=%u; draw-attachment feedback=%u; ineligible mip/color/protection=%u; sampler-policy refusals=%u; private-sampler failures=%u.",samplers,decodedUnits,skippedNoLocation,skippedUnitRange,skippedSharedUnit,skippedUnboundUnit,bound,generatedCount,feedback,noChain,descriptor,replacementFailure);
         *detail+=counts;
         if(noChain){
             const auto count=[&](Impl::MipRefusal why){return mipRefusals[static_cast<std::size_t>(why)];};
