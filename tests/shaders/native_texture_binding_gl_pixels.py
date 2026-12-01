@@ -189,31 +189,8 @@ def exercise(gl, policy, resolver, egl, display, consumer, consumer_surface, mak
         if pending_error:
             assert get_error() == 0x0500, "native binding observation must not consume a pending application error"
         active(0x84C3)
-        # This compositor input is an ORDINARY 2D texture with one level, not an
-        # EGLImage, so Potato now GENERATES the levels it was missing. That is the
-        # fix for the reported "potato strength does nothing in game": the game
-        # uploads one level and a LOD bias cannot read a level nobody stored.
-        #
-        # The assertion is therefore about the SOURCE being intact, not about the
-        # draw being left alone. What must still be true: the application's own
-        # descriptor is never edited (base-only-filter is still reported), and the
-        # outcome is one of the two honest answers - reduced, or still one level
-        # because the driver declined.
-        reported = message.value.decode()
-        assert "base-only-filter=1" in reported and "incomplete-required-level=0" in reported, reported
-        # Whichever answer the driver gives, it must be HONEST and it must be
-        # internally consistent: either the levels were generated and a private
-        # sampler is live, or nothing was generated and the report says one level.
-        active(0x84C0)
-        replacement = I()
-        get_int(0x8919, C.byref(replacement))
-        generated_and_reduced = replacement.value != 0
-        if generated_and_reduced:
-            assert "single-level=1" not in reported, (
-                "a reduced one-level input must not still be reported as single-level", reported)
-        else:
-            assert "single-level=1" in reported, (
-                "a one-level input that bound nothing must say so", reported)
+        assert policy.bsi_test_quality_begin_compatibility(2, 1, 4, message, len(message)) == 0
+        assert b"base-only-filter=1" in message.value and b"incomplete-required-level=0" and b"single-level=1" in message.value, message.value.decode()
         draw(4, 0, 3)
         policy.bsi_test_quality_end()
         rgba = image()
@@ -233,13 +210,7 @@ def exercise(gl, policy, resolver, egl, display, consumer, consumer_surface, mak
             count, material = source(2, strength, pending_error=True, texture_source=texture_source)
             assert count == int(strength > 0) and tuple(material[:4]) == expected, ("actual native-image material draw", strength, count, material[:4])
             presented = composite(1)
-            # The compositor samples the upstream material through a one-level
-            # ordinary 2D texture. Potato now generates its missing levels, so
-            # this input MAY be reduced - that is the fix. What must hold either
-            # way is that the frame is self-consistent: unchanged when the driver
-            # declined to generate, changed (and only then) when it did not.
-            if "single-level" in message.value.decode():
-                assert presented == material, "an unreduced one-level compositor must present the upstream material exactly"
+            assert presented == material, "UNCHANGED one-level compositor must present the upstream material pixels exactly"
             if not texture_source:
                 results.append(presented)
         count, off = source(0, texture_source=texture_source)
@@ -288,7 +259,7 @@ def exercise(gl, policy, resolver, egl, display, consumer, consumer_surface, mak
             save_rgba(folder / (name + ".png"), rgba, size)
         (folder / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     report = json.dumps(evidence, separators=(",", ":"))
-    print("PASS: actual EGL native pbuffer image binding across NONSHARING GLES contexts; upstream material mip/strength pixels, one-level compositor inputs reduced OR honestly left native, both source modes, full-frame exact Off/source/pending errors and bounded revision/expiry")
+    print("PASS: actual EGL native pbuffer image binding across NONSHARING GLES contexts; upstream material mip/strength pixels, zero one-level compositor replacements, both source modes, full-frame exact Off/source/pending errors and bounded revision/expiry")
     print("Native image pixel evidence:", report)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         assert len(report.encode()) < 2000
