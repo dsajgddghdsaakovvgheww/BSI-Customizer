@@ -727,10 +727,25 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
                 // target, not a target enum, so "is this a general target" is
                 // answered by comparing names: if the texture is the one bound to
                 // an EXTERNAL_OES or RECTANGLE target, generation is illegal on it.
+                // Querying an enum the current API does not define is itself an
+                // error: GL_TEXTURE_RECTANGLE does not exist on GLES, and
+                // GL_TEXTURE_EXTERNAL_OES does not exist in desktop core. Asking
+                // for both unconditionally pushed GL_INVALID_ENUM into the
+                // application's error queue on every inspected texture. So ask
+                // each API only for what it actually defines, and only when the
+                // extension that introduces it is present.
                 I externalBinding=0,rectangleBinding=0;
-                g.GetIntegerv(0x8d67,&externalBinding);   // TEXTURE_BINDING_EXTERNAL_OES
-                g.GetIntegerv(0x84f6,&rectangleBinding);  // TEXTURE_BINDING_RECTANGLE
-                const bool generalTarget=externalBinding!=I(texture)&&rectangleBinding!=I(texture);
+                bool isExternal=false,isRectangle=false;
+                if(g.es){
+                    if(g.extension("GL_OES_EGL_image_external")||g.extension("GL_OES_EGL_image_external_essl3")){
+                        g.GetIntegerv(0x8d67,&externalBinding); // TEXTURE_BINDING_EXTERNAL_OES
+                        isExternal=externalBinding==I(texture);
+                    }
+                }else{
+                    g.GetIntegerv(0x84f6,&rectangleBinding);     // TEXTURE_BINDING_RECTANGLE, core GL3
+                    isRectangle=rectangleBinding==I(texture);
+                }
+                const bool generalTarget=!isExternal&&!isRectangle;
                 if(g.GenerateMipmap&&g.generateAvailable&&generalTarget&&gen.singleLevelVerified){
                     const auto generated=planMipmapGeneration(mode,gen,genSampling,strength);
                     if(generated.decision==TextureReductionDecision::GeneratedInPlace&&!g.generationFresh(U(texture),mode,strength)){
