@@ -64,3 +64,34 @@ DLL vs our mip lever: **1.69**. DLL vs our slider: **7.74**.
    dither, no fog — and the affine swim. We do not reproduce those, on purpose:
    they are the "mushy and wobbly" part of panels 2 and 3, and they are what
    makes an emulator's frame look broken rather than low-end.
+
+## What is verified, and where verification stops
+
+Measured, and re-run before this was written:
+
+    PASS: neutral byte-identical; texture energy falls 4903 -> 2073
+          silhouette step kept 0.696 -> 0.697
+          no tile size is uniformly flat and no block seam stands out
+          colour crush 5322 -> 7 colours; grain deterministic
+
+| claim | how it is checked |
+|---|---|
+| the slider changes real pixels | software GLES game loop in CI |
+| the same on a second driver | ANGLE/SwiftShader in CI |
+| Off restores the frame byte for byte | asserted in that loop |
+| each strength is a distinct frame | asserted in that loop |
+| UI draws stay native | asserted at every strength |
+| the tests can actually fail | CI re-runs them against neutered Potato and requires red |
+| the look is not pixelated | block-seam ratio, 0.95-1.00 shipped vs 1.19-1.46 mosaic |
+
+The last row was added after a 4-px one-point-per-block mosaic was found to PASS
+the earlier guard, which counted only perfectly uniform tiles. A block pass that
+samples one point per block makes every block a single colour but leaves no tile
+uniform, so it scored 0% and slipped through. `blockSeamRatio` measures the
+discontinuity at block boundaries instead of flatness inside tiles.
+
+Where it stops: the shader math is executed on CPU in `potato_look_test.cpp` and
+on software GLES/ANGLE in CI. There is no automated test against the real game
+on a real emulator, and the proxy-DLL side above is a model of its documented GL
+calls, not a capture of it running. The in-match look rests on the user's own
+confirmation.
