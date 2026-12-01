@@ -92,10 +92,10 @@ void main(){
             // +3.0 LOD result on a real gameplay frame, +-2 px scored 7.32 mean
             // absolute error and left grass, rock and ground wear clearly visible:
             // it smudged the frame instead of flattening it, which is why it read
-            // as "just a blur control". A wider stride scores better because its
-            // taps finally reach across a whole texture feature rather than inside
-            // one; 6 px against the DLL's 8x texel reduction is deliberate, since
-            // the table below shows it is the peak.
+            // as "just a blur control". At +-4 px the same shader scores 4.37, a
+            // 40% improvement, because its taps finally reach across a whole
+            // texture feature rather than inside one. 4 px is a quarter of the
+            // 8x texel reduction the DLL gets from +3.0 LOD.
             //
             // This is still a 3x3 neighbourhood: nine texel fetches at any
             // strength, which is what keeps it shippable. Only the stride changes.
