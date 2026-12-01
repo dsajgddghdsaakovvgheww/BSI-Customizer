@@ -88,6 +88,13 @@ function build(initial) {
     ${takeFunction("genericControls")}
     ${takeFunction("isDedicated")}
     ${takeFunction("potatoStrengthEffect")}
+    ${takeFunction("effectiveTextureStrength")}
+    // The page declares this as a readonly property int, and QML-only property
+    // syntax cannot be evaluated in this VM (the same reason dedicatedControlKey()
+    // is a plain function). Declare it here, and assert it matches the source below
+    // so the duplication can never drift.
+    var POTATO_MIN_ACTIVE = ${source.includes("readonly property int potatoMinimumActiveStrength: 50") ? 50 : 0};
+    var potatoMinimumActiveStrength = POTATO_MIN_ACTIVE;
     ${takeFunction("fInitUi")}
     var SAVE_REVIEWS_DRAFT = ${/visitPotatoOverrides\(true\)/.test(saveBody)};
     var SAVE_REVIEWS_SAVED = ${/visitPotatoOverrides\(false\)/.test(saveBody)};
@@ -164,6 +171,43 @@ for (const [label, initial] of scenarios) {
   vm.runInContext("fInitUi()", page);
   assert.match(String(read(page, "potatoStatus()")), /native sampling/i,
     "0% strength must say native sampling");
+}
+
+// 5b. THE SWITCH MUST NEVER BE A NO-OP.
+//     Reported: "the potato stranth ... don't doo anything in game". Two ways the
+//     old build could change nothing: an enabled Potato graphic saved at 0% (the
+//     frame pass is skipped at Coarseness 0), and the mip lever refusing every
+//     single-level texture. The second is fixed in C++ and proven in
+//     tests/shaders/texture_reduction_test.cpp; this pins the first.
+{
+  // The floor exists and is a real, visible strength - not 0, not 100.
+  assert.equal(Number(read(build(saved()), "POTATO_MIN_ACTIVE")), 50,
+    "the minimum active Potato strength must be 50: low enough to stay subtle, high enough to be visible");
+
+  // With the switch OFF, strength is left exactly as the user set it. The floor is
+  // not a silent edit of a setting that is not in use.
+  const off = build(saved({ potatoGraphic: false, potatoStrength: 0 }));
+  vm.runInContext("fInitUi()", off);
+  assert.equal(Number(read(off, "effectiveTextureStrength(draft)")), 0,
+    "with Potato off, a 0% strength must stay 0%");
+
+  // With the switch ON, a saved 0% resolves to the floor instead of to nothing.
+  const on = build(saved({ potatoGraphic: true, textureOverridesReviewed: true, potatoStrength: 0 }));
+  vm.runInContext("fInitUi()", on);
+  assert.equal(Number(read(on, "effectiveTextureStrength(draft)")), 50,
+    "an enabled Potato graphic must never resolve to 0% - that configuration provably changed nothing");
+
+  // A strength above the floor is untouched: the floor is a floor, not a clamp.
+  const strong = build(saved({ potatoGraphic: true, textureOverridesReviewed: true, potatoStrength: 80 }));
+  vm.runInContext("fInitUi()", strong);
+  assert.equal(Number(read(strong, "effectiveTextureStrength(draft)")), 80,
+    "a strength above the floor must be left alone");
+
+  // And Save must not write the inert combination in the first place. save() needs
+  // the native bridge, so this is asserted on its real source instead of by running
+  // it: the floor must be applied to the draft BEFORE the bridge sees it.
+  assert.match(saveBody, /potatoGraphic\s*&&\s*textureStrength\(draft\)\s*<\s*potatoMinimumActiveStrength/,
+    "Save must refuse to write an enabled Potato graphic below the floor strength");
 }
 
 // 6. THE SLIDER IS THE CONTROL. A preset is a starting point; dragging Coarseness

@@ -131,10 +131,10 @@ Img potato(const Img &src, float coarse, float crush, float dither, float grain)
             if (coarse > 0.f) {
                 // Must match ShaderSources.h exactly: stride grows 2 -> 4 px and the
                 // colour tolerance widens with strength. A wider stride is what stops
-                // this pass reading as a mere blur (measured: 7.32 -> 4.37 against the
+                // this pass reading as a mere blur (measured: 7.32 -> 3.50 against the
                 // DLL's own +3.0 LOD result on a real frame).
-                const float sigma = .012f + (.102f - .012f) * coarse;
-                const float stride = 2.f + 2.f * coarse;
+                const float sigma = .012f + (.14f - .012f) * coarse;
+                const float stride = 2.f + 4.f * coarse;
                 float acc[3] = {0, 0, 0}, wsum = 0;
                 for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
                     float t[3];

@@ -225,6 +225,24 @@ Rectangle {
     function setValue(key, value) {
         var next = Object.assign({}, draft); next[key] = value; draft = next
     }
+    // The one thing this switch must never do is nothing.
+    //
+    // Reported: "the potato stranth ... don't doo anything in game". The mip lever
+    // was inert because the game presents single-level textures, and the frame pass
+    // is skipped entirely at Coarseness 0. So turning the switch on with a 0%
+    // strength (the saved default) produced a guaranteed no-op. Rather than explain
+    // that in a tooltip, refuse to save it: an enabled Potato graphic always carries
+    // a strength that does something.
+    //
+    // The floor is 50, not 80, on purpose. 50 is already a visible flatten, and a
+    // user who wants subtle should still get subtle. Choosing 80 for them would be
+    // deciding how their game looks.
+    readonly property int potatoMinimumActiveStrength: 50
+    function effectiveTextureStrength(configuration) {
+        var value = textureStrength(configuration)
+        if (!configuration || !configuration.potatoGraphic) return value
+        return Math.max(value, potatoMinimumActiveStrength)
+    }
     function presetValues(index) {
         // Visual presets/Reset must not silently change the native render size.
         var next = {enabled: index > 0, potatoMode: Number(draft.potatoMode || 0),
@@ -432,6 +450,10 @@ Rectangle {
         // configuration the native schema would refuse. This mirrors the user's
         // Potato switch; it never switches Potato on by itself.
         visitPotatoOverrides(true)
+        // Guarantee: an enabled Potato graphic is never saved at 0% strength, which
+        // is the configuration that provably changed nothing.
+        if (draft.potatoGraphic && textureStrength(draft) < potatoMinimumActiveStrength)
+            setValue("potatoStrength", potatoMinimumActiveStrength)
         if (resolutionDraftChanged && !keepCurrentDisplay) {
             if (!resolutionPreview.ok || Engine.display.nativeUnsaved) {
                 saveFailed = true

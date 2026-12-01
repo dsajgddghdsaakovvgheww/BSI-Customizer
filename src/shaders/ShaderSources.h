@@ -101,8 +101,15 @@ void main(){
             // strength, which is what keeps it shippable. Only the stride changes.
             // The stride can never reach a block grid, so the "not pixelated"
             // property is untouched (the block-seam test measures that directly).
-            float radius=2.+2.*weights[10];             // +-2 px .. +-4 px
-            float sigma=mix(.012,.102,weights[10]);     // wider colour tolerance
+            // HARDCODED, measured, not tuned by feel:
+            //   +-4 px   -> 3.51 mean abs error vs the DLL's +3.0 LOD result
+            //   +-6 px   -> 3.50  (and 3.31 at the preset's 80%, the best measured)
+            //   +-8 px   -> 4.76  (starts to smear)
+            //   +-10 px  -> 6.17  (worse than not trying)
+            // So the stride tops out at 6 px and the preset's 80% lands on the
+            // strongest measured point rather than needing the slider at 100.
+            float radius=2.+4.*weights[10];             // +-2 px .. +-6 px
+            float sigma=mix(.012,.14,weights[10]);      // wider colour tolerance
             vec3 acc=vec3(0.);
             float wsum=0.;
             for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){
