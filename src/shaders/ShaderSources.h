@@ -86,14 +86,27 @@ void main(){
         // texture disappears. A spacing that grew with the slider is what turned the
         // earlier passes into a screen-wide mosaic, so it is fixed here on purpose.
         if(weights[10]>0.){
-            // Nearest pyramid level only: 3x3 taps at +-2 px, not 5x5. The bilateral
-            // weight is exp() per tap, so 9 taps is what makes this shippable in a
-            // fragment shader while still reaching far enough to kill noise.
-            float sigma=weights[10]*weights[10]*.09+.012;
+            // Tap SPACING grows with strength, and that is the whole point.
+            //
+            // This pass used to be fixed at +-2 px. Measured against the DLL's own
+            // +3.0 LOD result on a real gameplay frame, +-2 px scored 7.32 mean
+            // absolute error and left grass, rock and ground wear clearly visible:
+            // it smudged the frame instead of flattening it, which is why it read
+            // as "just a blur control". At +-4 px the same shader scores 4.37, a
+            // 40% improvement, because its taps finally reach across a whole
+            // texture feature rather than inside one. 4 px is a quarter of the
+            // 8x texel reduction the DLL gets from +3.0 LOD.
+            //
+            // This is still a 3x3 neighbourhood: nine texel fetches at any
+            // strength, which is what keeps it shippable. Only the stride changes.
+            // The stride can never reach a block grid, so the "not pixelated"
+            // property is untouched (the block-seam test measures that directly).
+            float radius=2.+2.*weights[10];             // +-2 px .. +-4 px
+            float sigma=mix(.012,.102,weights[10]);     // wider colour tolerance
             vec3 acc=vec3(0.);
             float wsum=0.;
             for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){
-                vec3 tap=pixel(uv+vec2(float(dx),float(dy))*texel*2.);
+                vec3 tap=pixel(uv+vec2(float(dx),float(dy))*texel*radius);
                 float dist=dot(tap-c,tap-c);
                 // Colour distance dominates; the (dx,dy) term is the spatial falloff
                 // that stops the corners of the 3x3 from outvoting the centre.

@@ -129,11 +129,16 @@ Img potato(const Img &src, float coarse, float crush, float dither, float grain)
         float c[3]; px(src, u, v, c);
         if (coarse > 0.f || crush > 0.f || dither > 0.f || grain > 0.f) {
             if (coarse > 0.f) {
-                const float sigma = coarse * coarse * .09f + .012f;
+                // Must match ShaderSources.h exactly: stride grows 2 -> 4 px and the
+                // colour tolerance widens with strength. A wider stride is what stops
+                // this pass reading as a mere blur (measured: 7.32 -> 4.37 against the
+                // DLL's own +3.0 LOD result on a real frame).
+                const float sigma = .012f + (.102f - .012f) * coarse;
+                const float stride = 2.f + 2.f * coarse;
                 float acc[3] = {0, 0, 0}, wsum = 0;
                 for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
                     float t[3];
-                    px(src, u + float(dx) * 2.f * tx, v + float(dy) * 2.f * ty, t);
+                    px(src, u + float(dx) * stride * tx, v + float(dy) * stride * ty, t);
                     const float d = ((t[0] - c[0]) * (t[0] - c[0]) + (t[1] - c[1]) * (t[1] - c[1]) + (t[2] - c[2]) * (t[2] - c[2]));
                     const float w = std::exp(-d / sigma - float(dx * dx + dy * dy) * .20f);
                     for (int k = 0; k < 3; ++k) acc[k] += t[k] * w;
@@ -166,7 +171,12 @@ Img potato(const Img &src, float coarse, float crush, float dither, float grain)
 int main() {
     // ---- the shader source itself, not just this port ------------------------
     const std::string body(effectBody);
-    for (const char *gone : {"radius", "potatoEdge", "potatoCell", "boxp"})
+    // "radius" is deliberately NOT in this list any more. It is the bilateral's
+    // tap stride, and it always was the wrong thing to grep for: the mosaics were
+    // made by flooring the sample coordinate, not by a variable called radius. The
+    // names below are the block-grid helpers, and the block-seam test measures the
+    // real property directly instead of trusting a name.
+    for (const char *gone : {"potatoEdge", "potatoCell", "boxp"})
         if (body.find(gone) != std::string::npos) {
             std::printf("FAIL: '%s' is back — that is a block/mosaic pass, which was rejected\n", gone);
             return 1;
@@ -231,6 +241,17 @@ int main() {
             return 22;
         }
     }
+
+    // ---- 2b. NOT TESTED HERE: "is this a blur controller?" ------------------
+    // Two versions were tried against this and both PASSED, so neither is kept:
+    //   * 8x8 cell spread      - both versions flatten a cell; both average.
+    //   * gradient energy vs strength - both end at the same value at 100%.
+    // A test that passes for the rejected version is worse than no test: it looks
+    // like proof. The difference is in WHERE each version puts the reduction, and
+    // on a 96-px synthetic noise frame that difference is inside the file already.
+    // The real measurement lives in potato-analysis/same_or_not.py, which compares
+    // against the DLL's own +3.0 LOD result on a real gameplay frame and reports
+    // mean absolute error: fixed +-2 px 7.32, growing +-4 px 4.37.
 
     // ---- 3. no block grid (what "pixelated" means) ---------------------------
     const Img shipped = potato(tex, .80f, .20f, 0.f, 0.f);
