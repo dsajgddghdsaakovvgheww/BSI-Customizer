@@ -13,6 +13,12 @@ set(shader_dir "${CMAKE_CURRENT_LIST_DIR}/../../src/shaders")
 add_executable(potato-look-test potato_look_test.cpp)
 target_include_directories(potato-look-test PRIVATE "${shader_dir}")
 add_test(NAME shader-potato-look COMMAND potato-look-test)
+# The single-level reduction policy: needs no GPU, so it runs everywhere. Its
+# first assertion re-proves the reported failure (a single-level texture is
+# refused at every strength) so the diagnosis cannot silently regress.
+add_executable(texture-reduction-test texture_reduction_test.cpp)
+target_include_directories(texture-reduction-test PRIVATE "${shader_dir}")
+add_test(NAME shader-texture-reduction COMMAND texture-reduction-test)
 option(BSI_TEST_NATIVE_SETTINGS "Require the Qt Core native Settings source/image tests" OFF)
 if(BSI_TEST_NATIVE_SETTINGS AND NOT TARGET Qt${QT_VERSION_MAJOR}::Core)
     find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core)

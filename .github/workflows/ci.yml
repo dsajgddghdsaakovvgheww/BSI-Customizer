@@ -134,6 +134,15 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -I src/shaders -o /tmp/potato-look tests/shaders/potato_look_test.cpp
           /tmp/potato-look
+      - name: Prove the reported "Potato strength does nothing" is diagnosed, not guessed
+        # The installed report was 5,950 frames / 11,663 inspections / ZERO bindings.
+        # This compiles the production reduction policy and asserts, among other
+        # things, that the sampler path still refuses a single-level texture at
+        # EVERY strength. If someone "fixes" the symptom by raising a number instead
+        # of building a coarse level, the first check here goes red.
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -I src/shaders -o /tmp/texture-reduction tests/shaders/texture_reduction_test.cpp
+          /tmp/texture-reduction
       - name: Verify bundled Settings-tab pack and complete resource budgets
         run: |
           python tests/settings_panel_icon_pack_test.py
