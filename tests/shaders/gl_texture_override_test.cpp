@@ -64,6 +64,8 @@ struct Fake {
     I active=3,program=1,depthWrite=1,depthFunction=0x0203,depthBits=24,framebuffer=0;
     I depthWriteQueries=0,depthFunctionQueries=0,depthAttachmentQueries=0,shaderQueries=0;
     bool depth=true,blend=false,mips=true,colorWrite=true,drawBufferNone=false;
+    // Lets a test model a driver that declines to generate a chain.
+    bool generateRefused=false;
     U colorAttachment=99,readColorAttachment=88;
     I readFramebuffer=2,colorType=0x1702,readColorType=0x1702,colorComponent=0x8c17,baseLevel=0;
     bool readBufferNone=false,readComplete=true,drawComplete=true,missingTransferQuery=false;
@@ -230,6 +232,19 @@ void GL_CALL namedRenderbuffer(U name,U key,I *out){
     ++g.namedQueries;const auto &v=g.namedRenderbuffers.at(name);require(v.live,"no RBO query on uncreated name");
     switch(key){case 0x8d42:*out=v.width;break;case 0x8d43:*out=v.height;break;case 0x8d44:*out=v.format;break;case 0x8cab:*out=v.samples;break;default:require(false,"legal named RBO parameter only");}
 }
+// A REAL implementation of the generation contract, not a recorder: the texture
+// fixture's image levels are what every later inspectMips() call reads, so the
+// level count grows exactly as a driver's would. Testing against anything looser
+// would let a no-op count as success.
+void GL_CALL generateMipmap(U target){
+    require(target==0x0de1,"chain generation is a 2D texture operation");
+    if(g.generateRefused)return;  // simulates a driver that will not generate here
+    // A driver fills EVERY level down to 1x1, so the stored level count becomes
+    // the full chain for this extent - not merely "mips are now allowed".
+    g.mips=true;
+    I full=1;for(I size=g.extent;size>1;size/=2)++full;
+    if(g.imageLevels<full)g.imageLevels=full;
+}
 void GL_CALL unexpected(){require(false,"protected GL pipeline must stop before allocating/compiling/drawing");}
 void *resolve(const char *name,void*){
     if(g.missingBiasQuery&&std::strcmp(name,"glGetFloatv")==0)return nullptr;
@@ -245,6 +260,7 @@ void *resolve(const char *name,void*){
     ENTRY(GetSamplerParameterfv,samplerFloat);ENTRY(GetFramebufferAttachmentParameteriv,attachment);ENTRY(CheckFramebufferStatus,framebufferStatus);ENTRY(GenSamplers,gen);
     ENTRY(DeleteSamplers,remove);ENTRY(SamplerParameteri,parameterInt);ENTRY(SamplerParameterf,parameterFloat);
     ENTRY(SamplerParameterfv,parameterVector);ENTRY(BindSampler,bind);
+    ENTRY(GenerateMipmap,generateMipmap);
 #undef ENTRY
     // GlPipeline loads its complete API table before inspecting protection.
     // None of those other entry points may actually execute in rejection tests.
@@ -382,17 +398,48 @@ int main(){
         g.format=0x8058;g.textures[3]=0;require(!quality.textureBinding(&binding),"default texture zero never becomes a native image dependency");
         quality.release();require(g.active==3&&g.bindings==std::array<U,4>{{1,2,0,0}},"no sampler/unit/binding change for any native metadata refusal");
     }
+    // A SINGLE-LEVEL resource is no longer a dead end.
+    //
+    // This block used to assert the opposite: that a one-level texture "stays
+    // native". That assertion was the shipped bug. The player's game uploads one
+    // level, so every strength bound nothing while the reference DLL, which only
+    // applies a LOD bias, appeared to work on the same game. A bias cannot select
+    // a level that was never stored, so refusing here made the switch inert by
+    // construction. Potato now GENERATES the missing levels and then runs the
+    // normal sampler path; the game's own base image is still never edited.
     for(I filter:{0x2600,0x2601}){
-        g.reset();g.mips=false;g.samplers[1].min=g.samplers[2].min=filter;GlTextureOverride quality;std::string detail;
-        // A single-level resource: the base-only filter is recorded as an
-        // observation, and the REAL blocker (one effective level) is refused.
-        // No level is invented, no filter is rewritten and nothing is bound.
-        require(quality.initialize(resolve,nullptr,&detail)&&!quality.begin(TextureQuality::Strong,true,4,&detail),"valid base-only single-level sources stay native");
-        require(detail.find("base-only-filter=2")!=std::string::npos&&detail.find("incomplete-required-level=0")!=std::string::npos
-                &&detail.find("single-level=2")!=std::string::npos&&detail.find("failed-level=-1")!=std::string::npos
-                &&detail.find("only one effective mip level")!=std::string::npos
-                &&g.highestLevel==1&&g.creations==0,
-                "LINEAR/NEAREST does not require mip 1: report the effective SAMPLER filter and the real level count, never an invented incomplete texture");
+        g.reset();g.mips=false;g.imageLevels=1;g.samplers[1].min=g.samplers[2].min=filter;
+        GlTextureOverride quality;std::string detail;
+        require(quality.initialize(resolve,nullptr,&detail),"fixture initializes");
+        const auto changed=quality.begin(TextureQuality::Strong,true,4,&detail);
+        require(changed>0,
+                "a ONE-LEVEL game texture must now be handled, not refused: this is the reported "
+                "'potato strength does nothing in game'");
+        // The chain really exists now. Before generation the fixture reported one
+        // level; the deciding evidence is that count, not our own bookkeeping.
+        require(g.imageLevels>=2,"the fixture must have generated real levels, not reported them");
+        // And the source descriptor was still not edited: only a PRIVATE sampler
+        // is bound, exactly as the stored-chain case already did.
+        require(g.samplers[1].min==filter&&g.samplers[2].min==filter,
+                "the game's own sampler descriptors are never rewritten");
+        // A replacement IS live during the draw now, so the restore contract is
+        // checked after end() rather than before: release() must put every
+        // original binding and ACTIVE_TEXTURE back.
+        quality.release();unchanged();
+    }
+    // The same resource on a driver that DECLINES to generate must still refuse,
+    // and must say so. Generation is an offer, never an assumption: a failed
+    // generation falls back to the existing single-level refusal and binds nothing.
+    for(I filter:{0x2600,0x2601}){
+        g.reset();g.mips=false;g.imageLevels=1;g.generateRefused=true;
+        g.samplers[1].min=g.samplers[2].min=filter;GlTextureOverride quality;std::string detail;
+        require(quality.initialize(resolve,nullptr,&detail),"fixture initializes");
+        require(!quality.begin(TextureQuality::Strong,true,4,&detail),
+                "a driver that cannot generate must refuse, not bind a descriptor that cannot sample");
+        require(detail.find("single-level")!=std::string::npos,
+                "the refusal must name the real blocker: still one level after generation was attempted");
+        require(g.highestLevel==1&&g.creations==0,
+                "no mip level may be invented when the driver declines to generate one");
         unchanged();quality.release();
     }
     for(I filter:{0x2600,0x2601}){
