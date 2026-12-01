@@ -189,7 +189,25 @@ def main():
     # per-control one, not a decorative duplicate: a second setting would let the
     # page show two different strengths at once.
     assert 'objectName: "shaderPotatoCoarseness"' in source, \
-        "the page must expose Potato strength as a slider next to the presets"
+        "the page must expose the frame slider next to the presets"
+
+    # TWO CONTROLS MUST NEVER SHARE A NAME. The player sent a screenshot of the
+    # Graphics tab showing "Potato strength 100" immediately above "Potato graphic"
+    # and a second "Potato strength 0%" - and reported it as "2 slider of same
+    # thing you don't remove it yet". They were right: the frame pass and the
+    # texture lever were both labelled Potato strength. They are different effects
+    # with different failure modes, so they must read as different controls.
+    assert source.count('text: qsTr("Potato strength")') == 1, \
+        "exactly one control may be called Potato strength; the frame pass is Frame flattening"
+    assert 'text: qsTr("Frame flattening")' in source, \
+        "the frame pass must be named for what it does"
+    assert 'text: qsTr("Potato graphic")' in source, \
+        "the texture switch keeps its own name"
+    # And the texture strength must not be visible while its switch is off: a
+    # disabled slider under the other potato slider is the pair that was reported.
+    assert 'objectName: "shaderPotatoStrengthRow"' in source and \
+        'visible: !!page.draft.potatoGraphic' in source, \
+        "the texture strength row must hide while Potato graphic is off"
     assert 'onMoved: page.setValue("coarseness", Math.round(value))' in source, \
         "the Potato slider must write the coarseness control itself"
     assert "value: page.draft.coarseness || 0" in source, \

@@ -606,6 +606,12 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
         g.clearCache();g.cacheStrength=strength;g.cacheMode=mode;
     }
     unsigned samplers=0,bound=0,feedback=0,noChain=0,descriptor=0,replacementFailure=0;
+    unsigned skippedNoLocation=0,skippedUnitRange=0,skippedSharedUnit=0,skippedUnboundUnit=0;
+    // Texture units the program actually decodes to, whether or not the draw
+    // happens to leave a texture bound there. When this is 0 the shader genuinely
+    // samples nothing and "NoSampler" is the literal truth; when it is non-zero
+    // the refusal is about binding state, and the report must say which.
+    unsigned decodedUnits=0;
     std::array<unsigned,static_cast<std::size_t>(Impl::MipRefusal::Count)> mipRefusals{};
     Impl::MipInspection firstMipRefusal;
     std::set<U> used;
@@ -618,12 +624,23 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
         if(size>1&&stem.size()>3&&stem.substr(stem.size()-3)=="[0]")stem.resize(stem.size()-3);
         for(I element=0;element<size;++element){
             const std::string uniform=size==1?std::string(name):stem+"["+std::to_string(element)+"]";
-            const I location=g.GetUniformLocation(U(program),uniform.c_str());if(location<0)continue;
+            // Every `continue` below is counted. A player report that says only
+            // "NoSampler" cannot distinguish "this pass has no texture samplers"
+            // from "the sampler was at a unit we refused to touch", and those are
+            // completely different bugs. Counting is cheap; guessing cost us
+            // eleven thousand inspections this year.
+            const I location=g.GetUniformLocation(U(program),uniform.c_str());
+            if(location<0){++skippedNoLocation;continue;}
             I unit=-1;g.GetUniformiv(U(program),location,&unit);
-            if(unit<0||unit>=g.units||unit>=32||!used.insert(U(unit)).second)continue;
+            if(unit<0||unit>=g.units||unit>=32){++skippedUnitRange;continue;}
+            ++decodedUnits;
+            // A unit reused by two uniforms is counted, not silently dropped: on
+            // GLES a shader that declares sampler0 AND a second sampler aliased to
+            // the same unit is unusual but legal, and it must not read as "no samplers".
+            if(!used.insert(U(unit)).second){++skippedSharedUnit;continue;}
             g.ActiveTexture(texture0+U(unit));I texture=0,original=0;
             g.GetIntegerv(0x8069,&texture);g.GetIntegerv(0x8919,&original);
-            if(!texture)continue;
+            if(!texture){++skippedUnboundUnit;continue;}
             ++bound;if(g.attached(U(texture))){++feedback;continue;}
             I minimumFilter=0;g.integer(U(original),0x2801,&minimumFilter);
             const auto mip=g.inspectMips(minimumFilter);const I levels=mip.levels;
@@ -672,8 +689,8 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
         }
     }
     if(detail&&g.changed.empty()){
-        char counts[384]{};
-        std::snprintf(counts,sizeof(counts)," sampler2D slots=%u; bound textures=%u; draw-attachment feedback=%u; ineligible mip/color/protection=%u; sampler-policy refusals=%u; private-sampler failures=%u.",samplers,bound,feedback,noChain,descriptor,replacementFailure);
+        char counts[640]{};
+        std::snprintf(counts,sizeof(counts)," sampler2D slots=%u; units decoded=%u (no-location=%u, out-of-range=%u, shared=%u, unbound=%u); bound textures=%u; draw-attachment feedback=%u; ineligible mip/color/protection=%u; sampler-policy refusals=%u; private-sampler failures=%u.",samplers,decodedUnits,skippedNoLocation,skippedUnitRange,skippedSharedUnit,skippedUnboundUnit,bound,feedback,noChain,descriptor,replacementFailure);
         *detail+=counts;
         if(noChain){
             const auto count=[&](Impl::MipRefusal why){return mipRefusals[static_cast<std::size_t>(why)];};

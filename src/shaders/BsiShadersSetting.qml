@@ -617,7 +617,14 @@ Rectangle {
                             Layout.fillWidth: true; spacing: 12
                             Text {
                                 Layout.fillWidth: true; wrapMode: Text.Wrap
-                                text: qsTr("Potato strength"); color: page.bsiTheme.colors.primary10; font: page.bsiTheme.fonts.bodyLarge
+                                // NOT "Potato strength". Two sliders with that exact
+                                // name sat one under the other, both at 100, both
+                                // labelled as the potato control, driving unrelated
+                                // things: this one is the frame pass, the other is
+                                // the texture lever. The player reported them as
+                                // "2 slider of same thing", which is exactly what
+                                // they looked like.
+                                text: qsTr("Frame flattening"); color: page.bsiTheme.colors.primary10; font: page.bsiTheme.fonts.bodyLarge
                             }
                             Text {
                                 // Named for the control it drives, like every other
@@ -691,6 +698,11 @@ Rectangle {
                     }
                     Native.UiColumnLayout {
                         objectName: "shaderPotatoStrengthRow"
+                        // A slider for a switch that is off is a control that does
+                        // nothing, and it sits directly under the OTHER potato
+                        // slider - the exact pair the player reported. The strength
+                        // only exists once the texture switch is on.
+                        visible: !!page.draft.potatoGraphic
                         Layout.fillWidth: true; spacing: 4
                         Native.UiRowLayout {
                             Layout.fillWidth: true; spacing: 12
@@ -717,6 +729,7 @@ Rectangle {
                         }
                         Text {
                             Layout.fillWidth: true; wrapMode: Text.Wrap
+                            visible: !!page.draft.potatoGraphic
                             text: qsTr("0%: native · 50%: light · 100%: strongest. Only eligible textures change; render resolution is untouched.")
                             color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                         }
