@@ -715,23 +715,7 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
                 genSampling.maximumLod=current.hi;genSampling.lodBias=current.bias;
                 genSampling.comparison=current.compare!=0;genSampling.anisotropic=current.anisotropy>1;
                 genSampling.customReduction=g.minmax&&current.reduction!=0x9367;
-                // Target check, and it is not a formality. glGenerateMipmap only
-                // processes ordinary texture targets (2D / 3D / cube / array);
-                // it is INVALID_OPERATION on a GL_TEXTURE_EXTERNAL_OES or
-                // GL_TEXTURE_RECTANGLE texture. An EGLImage-backed compositor
-                // input is exactly that: it has one level by construction, so a
-                // one-level texture on those targets is a permanent state, not
-                // something a call can fix. Attempting it would emit an error into
-                // the application's queue and change nothing.
-                // 0x8069 (TEXTURE_BINDING_2D) returns the NAME bound to that
-                // target, not a target enum, so "is this a general target" is
-                // answered by comparing names: if the texture is the one bound to
-                // an EXTERNAL_OES or RECTANGLE target, generation is illegal on it.
-                I externalBinding=0,rectangleBinding=0;
-                g.GetIntegerv(0x8d67,&externalBinding);   // TEXTURE_BINDING_EXTERNAL_OES
-                g.GetIntegerv(0x84f6,&rectangleBinding);  // TEXTURE_BINDING_RECTANGLE
-                const bool generalTarget=externalBinding!=I(texture)&&rectangleBinding!=I(texture);
-                if(g.GenerateMipmap&&g.generateAvailable&&generalTarget&&gen.singleLevelVerified){
+                if(g.GenerateMipmap&&g.generateAvailable&&gen.singleLevelVerified){
                     const auto generated=planMipmapGeneration(mode,gen,genSampling,strength);
                     if(generated.decision==TextureReductionDecision::GeneratedInPlace&&!g.generationFresh(U(texture),mode,strength)){
                         // The texture is ALREADY bound to this unit - it was read
