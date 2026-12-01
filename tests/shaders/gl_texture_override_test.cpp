@@ -66,6 +66,11 @@ struct Fake {
     bool depth=true,blend=false,mips=true,colorWrite=true,drawBufferNone=false;
     // Lets a test model a driver that declines to generate a chain.
     bool generateRefused=false;
+    // What is bound to the external/rectangle targets, zero by default.
+    U externalBinding=0,rectangleBinding=0;
+    bool externalAll=false,rectangleAll=false;
+    // True once glGenerateMipmap was CALLED, whether or not it succeeded.
+    bool generated=false;
     U colorAttachment=99,readColorAttachment=88;
     I readFramebuffer=2,colorType=0x1702,readColorType=0x1702,colorComponent=0x8c17,baseLevel=0;
     bool readBufferNone=false,readComplete=true,drawComplete=true,missingTransferQuery=false;
@@ -98,6 +103,13 @@ void GL_CALL getInteger(U name,I *out){
     case 0x0b74:++g.depthFunctionQueries;*out=g.depthFunction;break;
     case 0x84e0:*out=0x84c0+g.active;break;
     case 0x8069:*out=I(g.textures.at(std::size_t(g.active)));break;
+    // A real driver answers both, zero when nothing is bound to that target.
+    // 0x8069 above is TEXTURE_BINDING_2D (a NAME). Modelling these is what lets
+    // the code tell an ordinary texture from an EGLImage-backed one.
+    // When every texture is external (an EGLImage compositor input), the target
+    // follows whatever is currently bound, exactly as a driver would report it.
+    case 0x8d67:*out=I(g.externalAll?g.textures.at(std::size_t(g.active)):g.externalBinding);break;
+    case 0x84f6:*out=I(g.rectangleAll?g.textures.at(std::size_t(g.active)):g.rectangleBinding);break;
     case 0x8919:*out=I(g.bindings.at(std::size_t(g.active)));break;
     case 0x8ca6:*out=g.framebuffer;break;case 0x8caa:*out=g.readFramebuffer;break;
     case 0x0c02:*out=g.readBufferNone?0:g.readFramebuffer?0x8ce0:0x0405;break;
@@ -238,6 +250,7 @@ void GL_CALL namedRenderbuffer(U name,U key,I *out){
 // would let a no-op count as success.
 void GL_CALL generateMipmap(U target){
     require(target==0x0de1,"chain generation is a 2D texture operation");
+    g.generated=true;              // "was an attempt made", independent of success
     if(g.generateRefused)return;  // simulates a driver that will not generate here
     // A driver fills EVERY level down to 1x1, so the stored level count becomes
     // the full chain for this extent - not merely "mips are now allowed".
@@ -426,6 +439,20 @@ int main(){
         // checked after end() rather than before: release() must put every
         // original binding and ACTIVE_TEXTURE back.
         quality.release();unchanged();
+    }
+    // An EGLImage-backed texture is one level by CONSTRUCTION and cannot be
+    // generated: external targets reject glGenerateMipmap. It must refuse, emit no
+    // GL error, and bind nothing - that input is a compositor image, not game art.
+    for(I filter:{0x2600,0x2601}){
+        g.reset();g.mips=false;g.imageLevels=1;g.externalAll=true;    // every input is an EGLImage
+        g.samplers[1].min=g.samplers[2].min=filter;GlTextureOverride quality;std::string detail;
+        require(quality.initialize(resolve,nullptr,&detail),"fixture initializes");
+        require(!quality.begin(TextureQuality::Strong,true,4,&detail),
+                "an external/rectangle texture must never be generated");
+        require(detail.find("single-level")!=std::string::npos,
+                "an external texture refuses as one level, which is the truth about it");
+        require(!g.generated,"generation must not even be attempted on a target that rejects it");
+        unchanged();quality.release();
     }
     // The same resource on a driver that DECLINES to generate must still refuse,
     // and must say so. Generation is an offer, never an assumption: a failed
