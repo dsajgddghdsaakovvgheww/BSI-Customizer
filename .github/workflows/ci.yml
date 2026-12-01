@@ -114,6 +114,35 @@ jobs:
           python-version: '3.11'
       - name: Test Potato reference identities with synthetic data only (no supplied DLL execution)
         run: python -m unittest discover -s tests/potato-dll -p '*_test.py'
+      - name: Test the Potato graphic page contract and automatic driver review
+        # Qt-free checks: a removed/renamed native control (the save()
+        # ReferenceError that shipped), an undeclared reveal() target, an
+        # unwritable Potato key, any key the v4 schema would refuse, and the
+        # real JS of the automatic driver review executed in a Node VM.
+        run: |
+          python tests/shaders_potato_page_test.py
+          node tests/shaders_potato_logic_test.mjs
+      - name: Check the Potato status-token classifier and writer contract
+        run: python tests/potato_status_token_test.py
+      - name: Static game-package inspection stays read-only and honest
+        run: python tests/game_apk_inspect_test.py
+      - name: The status-file helper points at the real profile folder, read-only
+        run: python tests/potato_find_status_test.py
+      - name: Prove the potato pass is blocks, not a blur
+        # Compiles and runs the shader's own math: flat blocks, monotonic detail and
+        # colour depth, byte-identical at zero, and guards on ShaderSources.h.
+        run: |
+          g++ -std=c++17 -O2 -I src/shaders -o /tmp/potato-look tests/shaders/potato_look_test.cpp
+          /tmp/potato-look
+      - name: Prove the reported "Potato strength does nothing" is diagnosed, not guessed
+        # The installed report was 5,950 frames / 11,663 inspections / ZERO bindings.
+        # This compiles the production reduction policy and asserts, among other
+        # things, that the sampler path still refuses a single-level texture at
+        # EVERY strength. If someone "fixes" the symptom by raising a number instead
+        # of building a coarse level, the first check here goes red.
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -I src/shaders -o /tmp/texture-reduction tests/shaders/texture_reduction_test.cpp
+          /tmp/texture-reduction
       - name: Verify bundled Settings-tab pack and complete resource budgets
         run: |
           python tests/settings_panel_icon_pack_test.py

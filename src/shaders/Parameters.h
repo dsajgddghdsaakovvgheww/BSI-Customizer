@@ -7,7 +7,7 @@
 // normalized shader weights are computed only when a saved state is applied.
 namespace BsiShaders {
 struct Control { const char *key; const char *label; int minimum, maximum; };
-inline constexpr std::array<Control, 10> controls {{
+inline constexpr std::array<Control, 14> controls {{
     {"saturation", "Saturation", -100, 100},
     {"contrast", "Contrast", -100, 100},
     {"warmth", "Warmth", -100, 100},
@@ -17,7 +17,19 @@ inline constexpr std::array<Control, 10> controls {{
     {"sharpen", "Sharpen", 0, 100},
     {"fxaa", "Edge smoothing", 0, 100},
     {"bloom", "Bloom", 0, 100},
-    {"vignette", "Vignette", 0, 100}
+    {"vignette", "Vignette", 0, 100},
+    // ---- Potato graphic, done as a low-resolution LOOK -----------------------
+    // The screen-space levers, because they are the only ones that do not need a
+    // texture with a mip chain: a game presenting one single-level frame cannot be
+    // coarsened by any sampler plan. The first of these used to be "Smoothness"
+    // and applied a widening Gaussian, which is a blur — the opposite of the
+    // blocky low-end look people mean by potato graphics. These four are the
+    // passes that actually produce it; each is skipped at zero, so 0/0/0/0 is
+    // still byte-identical to the native frame.
+    {"coarseness", "Coarseness", 0, 100},
+    {"colordepth", "Colour crush", 0, 100},
+    {"dither", "Dither", 0, 100},
+    {"grain", "Grain", 0, 100}
 }};
 struct Parameters {
     bool enabled = false;
@@ -35,7 +47,8 @@ struct Parameters {
     bool operator==(const Parameters &other) const { return enabled == other.enabled && values == other.values; }
     bool operator!=(const Parameters &other) const { return !(*this == other); }
 };
-// Reference math for flat-image GPU tests (no sharpening/edge/bloom/vignette).
+// Reference math for flat-image GPU tests (no sharpening/edge/bloom/vignette and
+// no potato pass: those are spatial/quantising and are tested on real frames).
 inline std::array<float, 3> grade(std::array<float, 3> color, const Parameters &p) {
     if (p.neutral()) return color;
     const float luma = color[0] * .2126f + color[1] * .7152f + color[2] * .0722f;

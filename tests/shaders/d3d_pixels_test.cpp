@@ -12,6 +12,7 @@
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <set>
 #include <vector>
 using namespace BsiShaders;
 using Microsoft::WRL::ComPtr;
@@ -39,8 +40,90 @@ void exercise(const Run &run){
         float v=.15f+.65f/(1+std::exp(std::fmax(-50.f,std::fmin(50.f,(float(y)-x)*.8f))));if(x>27&&x<35&&y>27&&y<35)v=1;
         const auto i=(y*width+x)*4;pattern[i]=static_cast<unsigned char>(std::lround(v*255));pattern[i+1]=static_cast<unsigned char>(std::lround(v*.8f*255));pattern[i+2]=static_cast<unsigned char>(std::lround(v*.6f*255));pattern[i+3]=173;
     }
-    for(std::size_t i=6;i<10;++i){p=Parameters{};p.enabled=true;p.values[i]=85;require(run(pattern,p)!=pattern,"a spatial shader did not change actual DirectX image pixels");}
+    for(std::size_t i=6;i<controls.size();++i){p=Parameters{};p.enabled=true;p.values[i]=85;require(run(pattern,p)!=pattern,"a spatial shader did not change actual DirectX image pixels");}
+    // Coarseness must FLATTEN TEXTURE while leaving the frame's structure alone, and
+    // zero must stay byte-exact native. Both earlier shapes of this assertion were
+    // wrong: a monotonic detail reduction (which a gaussian satisfies — that shipped
+    // as a blur) and flat blocks (which a mosaic satisfies — that shipped as
+    // "the whole screen is pixelated"). What the look actually has is flat SURFACES
+    // with hard EDGES, so the checks below are detail-down and no-tile-grid.
+    // Noise-rich TEXTURE, not a checkerboard. This fixture used to be a 4-px
+    // alternating checker, i.e. an image made entirely of edges and with no flat
+    // surface at all - the one input an edge-preserving filter cannot flatten, and
+    // the reason "Coarseness must remove texture detail" failed the moment the pass
+    // stopped being a block mosaic. A game frame is noisy surfaces; that is what the
+    // filter is for, so the fixture is that.
+    Pixels textured(bytes);
+    for(UINT y=0;y<height;++y)for(UINT x=0;x<width;++x){
+        float n=.18f+.10f*std::sin(float(x)*.7f)*std::cos(float(y)*.9f)
+                    +.08f*std::sin(float(x)*2.3f+float(y)*1.7f);
+        if(x>30) n+=.55f;                       // one hard silhouette to keep
+        const auto c=[&](float v){return static_cast<unsigned char>(std::lround((std::fmax(0.f,std::fmin(1.f,v)))*255.f));};
+        const auto i=(y*width+x)*4;textured[i]=c(n);textured[i+1]=c(n*.82f);textured[i+2]=c(n*.66f);textured[i+3]=173;
+    }
+    const auto colours=[&](const Pixels &frame){
+        std::set<unsigned> seen;
+        for(UINT i=0;i+2<bytes;i+=4)seen.insert(unsigned(frame[i])<<16|unsigned(frame[i+1])<<8|frame[i+2]);
+        return seen.size();
+    };
+    const auto flatBlocks=[&](const Pixels &frame,UINT edge){
+        std::size_t flat=0,total=0;
+        for(UINT by=0;by+edge<=height;by+=edge)for(UINT bx=0;bx+edge<=width;bx+=edge){
+            const UINT base=(by+edge/2)*width*4+(bx+edge/2)*4;bool same=true;
+            for(UINT y=by;y<by+edge&&same;++y)for(UINT x=bx;x<bx+edge&&same;++x){
+                const UINT o=(y*width+x)*4;
+                for(int c=0;c<3;++c)if(frame[o+c]!=frame[base+c]){same=false;break;}
+            }
+            if(same)++flat;
+            ++total;
+        }
+        return total?flat*100/total:std::size_t(0);
+    };
+    // Sum of |difference| between horizontally and vertically adjacent pixels: the
+    // "how much texture is there" number. A flattening pass must make this fall.
+    const auto detail=[&](const Pixels &frame){
+        double t=0;
+        for(UINT y=1;y<height;++y)for(UINT x=1;x<width;++x)for(int c=0;c<3;++c){
+            const UINT o=(y*width+x)*4;
+            t+=std::abs(int(frame[o+std::size_t(c)])-int(frame[o-4+std::size_t(c)]));
+            t+=std::abs(int(frame[o+std::size_t(c)])-int(frame[o-width*4+std::size_t(c)]));
+        }
+        return t;
+    };
+    p=Parameters{};p.enabled=true;require(run(textured,p)==textured,"DirectX all-zero must be byte-exact native");
+    const auto nativeColours=colours(textured);
+    for(int percent:{25,50,75,100}){
+        p=Parameters{};p.enabled=true;p.values[10]=percent;const auto after=run(textured,p);
+        // Coarseness FLATTENS TEXTURE AND KEEPS EDGES. This assertion used to DEMAND
+        // flat blocks, which is how a mosaic got shipped and then rejected by the user
+        // as "JUST MADE THE WHOLE SCREEN PIXELATED". A reference screenshot of real
+        // potato graphics has no blockiness at all, so demanding flat tiles here was
+        // enforcing the defect. Texture must fall instead, and no tile size may become
+        // uniformly flat.
+        require(detail(after)<detail(textured),
+                "DirectX Coarseness must remove texture detail");
+        for(UINT tile:{2u,4u,8u,16u})
+            require(flatBlocks(after,tile)<=50,
+                    "DirectX Coarseness must not quantise the frame to a tile grid (that is the pixelated look)");
+        for(UINT c=3;c<bytes;c+=4)require(after[c]==173,"DirectX potato passes must not touch source alpha");
+    }
+    // Colour crush at full strength keeps 2 bits per channel, so every channel must
+    // land on one of the four allowed levels. Counting distinct colours is the wrong
+    // assertion for a two-colour fixture (the count cannot fall below 2), which is why
+    // this measures the quantisation itself.
+    p=Parameters{};p.enabled=true;p.values[11]=100;const auto crushed=run(textured,p);
+    const auto allowed=[&](int value){
+        for(int level=0;level<4;++level)if(std::abs(value-int(std::lround(255.0*level/3.0)))<=1)return true;
+        return false;
+    };
+    for(std::size_t i=0;i+2<crushed.size();i+=4)
+        for(int c=0;c<3;++c)
+            require(allowed(crushed[i+std::size_t(c)]),
+                    "DirectX full Colour crush must snap every channel to a 2-bit level");
+    require(colours(crushed)<=nativeColours,"DirectX Colour crush must never add colours");
+    for(std::size_t i=3;i<crushed.size();i+=4)require(crushed[i]==173,"colour crush must not touch source alpha");
 }
+
 void d3d11(){
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> context;
     okay(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&context),"create real D3D11 WARP device");
@@ -122,7 +205,7 @@ void d3d12(){
         require(pipeline.render(image.Get(),p,&error),error);idle();transfer(false);okay(readback->Map(0,nullptr,&data),"map actual D3D12 result");Pixels result(bytes);for(UINT row=0;row<height;++row)std::memcpy(result.data()+row*width*4,static_cast<unsigned char*>(data)+footprint.Offset+row*footprint.Footprint.RowPitch,width*4);readback->Unmap(0,nullptr);return result;
     };
     exercise(run);idle();pipeline.release();CloseHandle(event);
-    std::cout<<"PASS: actual D3D12 WARP resources/queue with production On12 shader backend, all 10 effects, neutral byte identity, reference math, alpha and copy/presentation-state round trips\n";
+    std::cout<<"PASS: actual D3D12 WARP resources/queue with production On12 shader backend, all 14 controls (ten effects plus the four potato passes), neutral byte identity, reference math, alpha and copy/presentation-state round trips\n";
 }
 }
 int main(int argc,char **argv){if(argc>1&&std::strcmp(argv[1],"d3d12")==0)d3d12();else d3d11();std::cout<<"LIMIT: WARP API fixture, not hardware, DXGI hook, native player UI or Intel/AMD/NVIDIA certification\n";}

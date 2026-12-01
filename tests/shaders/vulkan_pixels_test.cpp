@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <set>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -151,7 +152,91 @@ int main(){
         float v=.15f+.65f/(1.f+std::exp(std::fmax(-50.f,std::fmin(50.f,(float(y)-x)*.8f))));if(x>27&&x<35&&y>27&&y<35)v=1;
         auto i=(y*width+x)*4;pattern[i]=static_cast<unsigned char>(std::lround(v*255));pattern[i+1]=static_cast<unsigned char>(std::lround(v*.8f*255));pattern[i+2]=static_cast<unsigned char>(std::lround(v*.6f*255));pattern[i+3]=173;
     }
-    for(std::size_t control=6;control<10;++control){p=Parameters{};p.enabled=true;p.values[control]=85;require(run(pattern,p)!=pattern,"every spatial Vulkan effect must change actual image pixels");}
+    for(std::size_t control=6;control<controls.size();++control){p=Parameters{};p.enabled=true;p.values[control]=85;require(run(pattern,p)!=pattern,"every spatial Vulkan effect must change actual image pixels");}
+    // The push constant now carries FOURTEEN weights, and the screen-space lever is
+    // no longer a blur: Coarseness must build FLAT blocks (a blur cannot), and the
+    // colour-crush pass must reduce the palette. The old assertion here required
+    // detail to fall monotonically, which is the signature of a gaussian — it was
+    // enforcing the exact bug the user reported ("it just made the screen blur").
+    // Noise-rich TEXTURE with one hard silhouette. This was a 4-px checkerboard, i.e.
+    // an image made entirely of edges with no flat surface - the one input an
+    // edge-preserving filter cannot flatten, so it silently made the Coarseness
+    // assertions meaningless once the pass stopped being a block mosaic.
+    std::vector<unsigned char> textured(size);
+    for(std::uint32_t y=0;y<height;++y)for(std::uint32_t x=0;x<width;++x){
+        float n=.18f+.10f*std::sin(float(x)*.7f)*std::cos(float(y)*.9f)
+                    +.08f*std::sin(float(x)*2.3f+float(y)*1.7f);
+        if(x>30) n+=.55f;
+        const auto c=[&](float v){return static_cast<unsigned char>(std::lround((std::fmax(0.f,std::fmin(1.f,v)))*255.f));};
+        const auto i=(y*width+x)*4;
+        textured[i]=c(n);textured[i+1]=c(n*.82f);textured[i+2]=c(n*.66f);textured[i+3]=173;
+    }
+    const auto colours=[&](const std::vector<unsigned char> &frame){
+        std::set<std::uint32_t> seen;
+        for(std::size_t i=0;i+2<frame.size();i+=4)
+            seen.insert(std::uint32_t(frame[i])<<16|std::uint32_t(frame[i+1])<<8|frame[i+2]);
+        return seen.size();
+    };
+    const auto flatBlocks=[&](const std::vector<unsigned char> &frame,std::uint32_t edge){
+        std::size_t flat=0,total=0;
+        for(std::uint32_t by=0;by+edge<=height;by+=edge)for(std::uint32_t bx=0;bx+edge<=width;bx+=edge){
+            const auto at=[&](std::uint32_t x,std::uint32_t y){return std::size_t(y)*width*4+std::size_t(x)*4;};
+            const auto base=at(bx+edge/2,by+edge/2);bool same=true;
+            for(std::uint32_t y=by;y<by+edge&&same;++y)for(std::uint32_t x=bx;x<bx+edge&&same;++x){
+                const auto o=at(x,y);
+                for(int c=0;c<3;++c)if(frame[o+c]!=frame[base+c]){same=false;break;}
+            }
+            if(same)++flat;
+            ++total;
+        }
+        return total?flat*100/total:std::size_t(0);
+    };
+    // Sum of |difference| between adjacent pixels: "how much texture is there". A
+    // flattening pass must make this fall; a mosaic on a noisy frame does not change
+    // it much, which is exactly why blocks could satisfy the old assertion.
+    const auto detail=[&](const std::vector<unsigned char> &frame){
+        double t=0;
+        for(std::uint32_t y=1;y<height;++y)for(std::uint32_t x=1;x<width;++x)for(int c=0;c<3;++c){
+            const std::size_t o=std::size_t(y)*width*4+std::size_t(x)*4;
+            t+=std::abs(int(frame[o+std::size_t(c)])-int(frame[o-4+std::size_t(c)]));
+            t+=std::abs(int(frame[o+std::size_t(c)])-int(frame[o-std::size_t(width)*4+std::size_t(c)]));
+        }
+        return t;
+    };
+    p=Parameters{};p.enabled=true;require(run(textured,p)==textured,"Vulkan all-zero must be byte-exact native");
+    const auto nativeColours=colours(textured);
+    // Coarseness alone: bigger and bigger FLAT blocks, and never more detail.
+    for(int percent:{25,50,75,100}){
+        p=Parameters{};p.enabled=true;p.values[10]=percent;const auto after=run(textured,p);
+        // Coarseness FLATTENS TEXTURE AND KEEPS EDGES. This assertion used to DEMAND
+        // flat blocks, which is how a mosaic got shipped and then rejected by the user
+        // as "JUST MADE THE WHOLE SCREEN PIXELATED". A reference screenshot of real
+        // potato graphics has no blockiness at all, so demanding flat tiles here was
+        // enforcing the defect. Texture must fall instead, and no tile size may become
+        // uniformly flat.
+        require(detail(after)<detail(textured),
+                "Vulkan Coarseness must remove texture detail");
+        for(std::uint32_t tile:{2u,4u,8u,16u})
+            require(flatBlocks(after,tile)<=50,
+                    "Vulkan Coarseness must not quantise the frame to a tile grid (that is the pixelated look)");
+        for(std::size_t i=3;i<after.size();i+=4)require(after[i]==173,"Vulkan potato passes must not touch source alpha");
+    }
+    // Colour crush alone: the palette must collapse.
+    // Colour crush at full strength keeps 2 bits per channel, so every channel must
+    // land on one of the four allowed levels. Counting distinct colours is the wrong
+    // assertion for a two-colour fixture (the count cannot fall below 2), which is why
+    // this measures the quantisation itself.
+    p=Parameters{};p.enabled=true;p.values[11]=100;const auto crushed=run(textured,p);
+    const auto allowed=[&](int value){
+        for(int level=0;level<4;++level)if(std::abs(value-int(std::lround(255.0*level/3.0)))<=1)return true;
+        return false;
+    };
+    for(std::size_t i=0;i+2<crushed.size();i+=4)
+        for(int c=0;c<3;++c)
+            require(allowed(crushed[i+std::size_t(c)]),
+                    "Vulkan full Colour crush must snap every channel to a 2-bit level");
+    require(colours(crushed)<=nativeColours,"Vulkan Colour crush must never add colours");
+    for(std::size_t i=3;i<crushed.size();i+=4)require(crushed[i]==173,"colour crush must not touch source alpha");
     VkSemaphore done=VK_NULL_HANDLE;p.values[0]=101;require(!pipeline.process(queue,0,{},p,&done,&error)&&!done,"out-of-range values cannot submit");
     p.values[0]=20;require(!pipeline.process(queue,5,{},p,&done,&error)&&!done,"unknown image index cannot submit");
     pipeline.release();require(pipeline.initialize(target,&error),error);p=Parameters{};p.enabled=true;p.values[2]=40;require(run(flat,p)!=flat,"resource recreation must still change pixels");pipeline.release();
@@ -160,6 +245,6 @@ int main(){
     if(messenger)instanceProc<PFN_vkDestroyDebugUtilsMessengerEXT>(get,instance,"vkDestroyDebugUtilsMessengerEXT")(instance,messenger,nullptr);
     destroyInstance(instance,nullptr);require(validationErrors.load()==0,"Khronos validation reported API/synchronization/resource-lifetime errors");
     if(validate)std::cout<<"PASS: required Khronos validation layer reports zero Vulkan errors, including device resource destruction\n";
-    std::cout<<"PASS: native Vulkan production pipeline renders all 10 effects to real image pixels; neutral byte identity, reference math, alpha, semaphore handoff/reuse, parameter bounds, invalid image rejection and resource recreation\n";
+    std::cout<<"PASS: native Vulkan production pipeline renders all 14 controls (ten effects plus the four potato passes) to real image pixels; neutral byte identity, reference math, alpha, semaphore handoff/reuse, parameter bounds, invalid image rejection and resource recreation\n";
     std::cout<<"LIMIT: offscreen API test only; Win32 surface/presentation hooks, native player integration and physical Intel/AMD/NVIDIA validation remain separate requirements\n";
 }

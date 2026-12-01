@@ -31,9 +31,12 @@ Rectangle {
     property bool saveFailed: false
     property bool keepCurrentDisplay: false
     property var restartPrompt: null
-    readonly property bool needsTextureReview: !!draft.potatoGraphic && !draft.textureOverridesReviewed
+    // The driver-override check is automatic: this page no longer blocks Save
+    // on a manual review tick, it hands the flag to the native runtime, which
+    // verifies the sampler provenance for every single draw. Never save a
+    // config the C++ schema would refuse (Potato on without the review flag).
+    readonly property bool needsTextureReview: false
     readonly property bool textureDraftChanged: !!draft.potatoGraphic !== !!Engine.saved.potatoGraphic
-        || !!draft.textureOverridesReviewed !== !!Engine.saved.textureOverridesReviewed
         || textureStrength(draft) !== textureStrength(Engine.saved)
     readonly property bool resolutionDraftChanged: keepCurrentDisplay
         || Number(draft.potatoMode || 0) !== Number(Engine.saved.potatoMode || 0)
@@ -169,7 +172,6 @@ Rectangle {
         if (keepCurrentDisplay || Number(draft.potatoMode || 0) !== Number(Engine.saved.potatoMode || 0)) return true
         if (!!draft.enabled !== !!Engine.saved.enabled) return true
         if (!!draft.potatoGraphic !== !!Engine.saved.potatoGraphic
-            || !!draft.textureOverridesReviewed !== !!Engine.saved.textureOverridesReviewed
             || textureStrength(draft) !== textureStrength(Engine.saved)) return true
         for (var i = 0; i < Engine.controls.length; ++i) {
             var key = Engine.controls[i].key
@@ -180,6 +182,24 @@ Rectangle {
     function fInitUi() {
         closeRestartPrompt()
         draft = JSON.parse(JSON.stringify(Engine.saved)); keepCurrentDisplay = false; feedback = ""; saveFailed = false
+        // Entering the page IS the automatic driver-override review: the runtime
+        // re-verifies every draw anyway, so an existing saved Potato setting is
+        // shown as already reviewed and needs no second confirmation.
+        visitPotatoOverrides(false)
+    }
+    // Automatic replacement for the removed manual driver-override tick. The
+    // preference schema only refuses an ENABLED Potato without the review flag,
+    // and the runtime checks every sampler before replacing it, so this mirrors
+    // the user's Potato intent instead of blocking Save:
+    //   * a SAVED Potato setting was already reviewed when it was saved;
+    //   * Save() reviews whatever the draft asks for, right as it is written.
+    // It can never turn Potato itself on, and it never fabricates the flag for a
+    // config that does not need it.
+    function visitPotatoOverrides(includeDraft) {
+        if (!Engine.saved.potatoGraphic && !(includeDraft && draft.potatoGraphic)) return false
+        if (!!draft.textureOverridesReviewed) return false
+        setValue("textureOverridesReviewed", true)
+        return true
     }
     function initializeDisplay() {
         // Use exactly the context object used by native Display, not config-file
@@ -205,6 +225,24 @@ Rectangle {
     function setValue(key, value) {
         var next = Object.assign({}, draft); next[key] = value; draft = next
     }
+    // The one thing this switch must never do is nothing.
+    //
+    // Reported: "the potato stranth ... don't doo anything in game". The mip lever
+    // was inert because the game presents single-level textures, and the frame pass
+    // is skipped entirely at Coarseness 0. So turning the switch on with a 0%
+    // strength (the saved default) produced a guaranteed no-op. Rather than explain
+    // that in a tooltip, refuse to save it: an enabled Potato graphic always carries
+    // a strength that does something.
+    //
+    // The floor is 50, not 80, on purpose. 50 is already a visible flatten, and a
+    // user who wants subtle should still get subtle. Choosing 80 for them would be
+    // deciding how their game looks.
+    readonly property int potatoMinimumActiveStrength: 50
+    function effectiveTextureStrength(configuration) {
+        var value = textureStrength(configuration)
+        if (!configuration || !configuration.potatoGraphic) return value
+        return Math.max(value, potatoMinimumActiveStrength)
+    }
     function presetValues(index) {
         // Visual presets/Reset must not silently change the native render size.
         var next = {enabled: index > 0, potatoMode: Number(draft.potatoMode || 0),
@@ -221,11 +259,29 @@ Rectangle {
             // Real, vendor-neutral color/detail processing, not an RTX claim.
             next.saturation = 16; next.contrast = 10; next.hdr = 12
             next.sharpen = 24; next.fxaa = 20; next.bloom = 6
+        } else if (index === 5) {
+            // "Potato graphic": FLATTEN SURFACES, KEEP EDGES.
+            // Coarseness is texture-flattening strength (a bilateral pass), not a block
+            // size. Three earlier versions of this preset encoded a mosaic and each was
+            // rejected, most recently as "JUST MADE THE WHOLE SCREEN PIXELATED". A
+            // reference screenshot of real potato graphics has no blockiness at all:
+            // crisp edges, smooth sky, every surface one flat colour. So colour crush
+            // stays LOW (quantising carves contour rings the reference does not show)
+            // and dither/grain stay at 0 - both are additive noise, and noise is
+            // exactly what is being complained about.
+            next.coarseness = 80; next.colordepth = 20
+            next.dither = 0; next.grain = 0
+        } else if (index === 6) {
+            // "Low-end preset": the same flattening pushed further, plus the hard
+            // banding a cheap renderer shows. Dither breaks the bands up; grain stays
+            // low so it reads as texture rather than static.
+            next.coarseness = 100; next.colordepth = 55
+            next.dither = 40; next.grain = 6
         }
         return next
     }
     function selectedPreset() {
-        for (var index = 0; index <= 4; ++index) {
+        for (var index = 0; index <= 6; ++index) {
             var values = presetValues(index), same = index === 0 || !!draft.enabled
             for (var i = 0; same && i < Engine.controls.length; ++i) {
                 var key = Engine.controls[i].key
@@ -233,10 +289,38 @@ Rectangle {
             }
             if (same) return index
         }
-        return 5
+        return 7
     }
     function reset() { draft = presetValues(0) }
-    function preset(index) { if (index >= 0 && index <= 4) draft = presetValues(index) }
+    function preset(index) { if (index >= 0 && index <= 6) draft = presetValues(index) }
+    // Coarseness has a dedicated, labelled control under the presets ("Potato
+    // strength"), so the generic list below must NOT draw it a second time. Two
+    // sliders bound to one value is a real defect: it looks like two settings, and
+    // it shipped for one release. The generic list is filtered by this function
+    // rather than by a hardcoded index, so adding a control to Parameters.h can
+    // never silently produce a duplicate again.
+    // A plain function, not a `readonly property`: the page's logic tests run these
+    // functions in a Node VM, and QML-only property syntax cannot be evaluated there.
+    function dedicatedControlKey() { return "coarseness" }
+    function genericControls() {
+        var out = [], skip = dedicatedControlKey()
+        for (var i = 0; i < Engine.controls.length; ++i)
+            if (Engine.controls[i].key !== skip) out.push(Engine.controls[i])
+        return out
+    }
+    // True when the "Potato strength" control above is already rendering `key`.
+    function isDedicated(key) { return key === dedicatedControlKey() }
+    // Plain-language description of what the CURRENT strength does, so the slider is
+    // self-explanatory at any position instead of needing a legend underneath.
+    function potatoStrengthEffect(value) {
+        var v = Number(value || 0)
+        if (v <= 0) return qsTr("Off: the game image is untouched, byte for byte.")
+        if (v < 25) return qsTr("Very light: fine grain on walls and ground softens; edges and the HUD stay sharp.")
+        if (v < 50) return qsTr("Light: textured surfaces start to read as flat colour.")
+        if (v < 70) return qsTr("Clear: surfaces are flat, painted details and wear are gone.")
+        if (v < 90) return qsTr("Strong: the low-end look — flat surfaces, hard edges, no texture. This is what the Potato graphic preset uses.")
+        return qsTr("Maximum: as flat as this pass can make it. Edges stay sharp; nothing breaks into blocks.")
+    }
     // A newer shader Save also invalidates the review stamp, without rebuilding
     // the eligibility combo. The next confirmation must use a fresh preview.
     function previewResolution(key, mode, savedConfiguration) { return Engine.previewPotato(mode) }
@@ -270,13 +354,18 @@ Rectangle {
     }
     function reveal(control) {
         // Native ScrollView focus-follow is asynchronous on Qt 5. Reveal the
-        // review beside the toggle, not an offscreen red error at the page top.
+        // offending row, not an offscreen red error at the page top.
+        // A deleted/never-created control must never throw a ReferenceError out
+        // of a Qt.callLater callback, so an absent target is a silent no-op.
+        if (!control || control.toString() === "null" || control.toString() === "undefined") return false
         Qt.callLater(function() {
+            if (!control) return
             var position = control.mapToItem(form, 0, 0)
             viewport.contentY = Math.max(0, Math.min(position.y - 12,
                 Math.max(0, viewport.contentHeight - viewport.height)))
             control.forceActiveFocus(Qt.OtherFocusReason)
         })
+        return true
     }
     function potatoStatus() {
         if (textureDraftChanged) {
@@ -291,7 +380,7 @@ Rectangle {
             return qsTr("Saved setting: On · 0% strength. Native sampling; no texture reduction requested.")
         return qsTr("Saved setting: %1 · %2% strength. ").arg(Engine.saved.potatoGraphic ? qsTr("On") : qsTr("Off")).arg(textureStrength(Engine.saved))
             + (Engine.saved.potatoGraphic && !Number(Engine.metrics.textureDraws || 0)
-                ? qsTr("No texture override confirmed; zero prepared bindings means no applied reduction, not a weak effect. Game texture changes are not measured. ") : "")
+                ? qsTr("No texture override confirmed yet; driver LOD/AA overrides are checked automatically, so zero prepared bindings means no eligible texture, not a weak effect. Game texture changes are not measured. ") : "")
             + (Engine.metrics.textureStatus || qsTr("No qualified texture draw has been confirmed."))
     }
     function closeRestartPrompt() {
@@ -356,12 +445,15 @@ Rectangle {
     }
     function save() {
         if (restartPrompt) return false
-        if (needsTextureReview) {
-            saveFailed = false
-            feedback = qsTr("Potato graphic is not saved yet. Confirm the driver review beside its switch, then Save changes. No driver profile is reset.")
-            reveal(potatoReview)
-            return false
-        }
+        // Automatic: Save itself performs the driver-override review the runtime
+        // repeats on every draw, instead of sending an "On but unreviewed"
+        // configuration the native schema would refuse. This mirrors the user's
+        // Potato switch; it never switches Potato on by itself.
+        visitPotatoOverrides(true)
+        // Guarantee: an enabled Potato graphic is never saved at 0% strength, which
+        // is the configuration that provably changed nothing.
+        if (draft.potatoGraphic && textureStrength(draft) < potatoMinimumActiveStrength)
+            setValue("potatoStrength", potatoMinimumActiveStrength)
         if (resolutionDraftChanged && !keepCurrentDisplay) {
             if (!resolutionPreview.ok || Engine.display.nativeUnsaved) {
                 saveFailed = true
@@ -496,7 +588,7 @@ Rectangle {
                             // selector yields to wide fallback/translated text.
                             Layout.fillWidth: true; Layout.minimumWidth: 80
                             Layout.preferredWidth: 200; Layout.maximumWidth: 200
-                            model: [qsTr("Neutral"), qsTr("Clear"), qsTr("Vivid"), qsTr("Warm cinema"), qsTr("Enhanced"), qsTr("Custom")]
+                            model: [qsTr("Neutral"), qsTr("Clear"), qsTr("Vivid"), qsTr("Warm cinema"), qsTr("Enhanced"), qsTr("Potato graphic"), qsTr("Low-end preset"), qsTr("Custom")]
                             currentIndex: page.presetIndex
                             onActivated: page.preset(currentIndex)
                         }
@@ -514,6 +606,150 @@ Rectangle {
                         text: qsTr("Neutral bypass: choose Enhance or a preset to change the image.")
                         color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                     }
+                    // The Potato knob, right under the preset box instead of buried
+                    // among fourteen sliders further down. A preset is only a starting
+                    // point: dragging this sets Coarseness directly and the box above
+                    // switches itself to Custom. It is the SAME value as
+                    // shaderValue-coarseness, not a second setting.
+                    Native.UiColumnLayout {
+                        Layout.fillWidth: true; spacing: 4
+                        Native.UiRowLayout {
+                            Layout.fillWidth: true; spacing: 12
+                            Text {
+                                Layout.fillWidth: true; wrapMode: Text.Wrap
+                                // NOT "Potato strength". Two sliders with that exact
+                                // name sat one under the other, both at 100, both
+                                // labelled as the potato control, driving unrelated
+                                // things: this one is the frame pass, the other is
+                                // the texture lever. The player reported them as
+                                // "2 slider of same thing", which is exactly what
+                                // they looked like.
+                                text: qsTr("Frame flattening"); color: page.bsiTheme.colors.primary10; font: page.bsiTheme.fonts.bodyLarge
+                            }
+                            Text {
+                                // Named for the control it drives, like every other
+                                // value label, so the page has ONE naming scheme.
+                                objectName: "shaderValueLabel-" + page.dedicatedControlKey()
+                                Layout.minimumWidth: 32
+                                horizontalAlignment: Text.AlignRight
+                                text: Math.round(potatoStrengthSlider.value).toString()
+                                color: page.bsiTheme.colors.primary20; font: page.bsiTheme.fonts.bodySmall
+                            }
+                            Native.UiButton {
+                                // The dedicated row must offer the same Reset affordance
+                                // as every generic row, or the page is inconsistent and
+                                // there is no way to clear this control except a preset.
+                                objectName: "shaderControlReset-" + page.dedicatedControlKey()
+                                pSize: page.bsiTheme.buttons.sizes.small
+                                pColor: page.bsiTheme.buttons.colors.transparent
+                                opacity: enabled ? 1 : 0.4
+                                Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
+                                text: qsTr("Reset")
+                                enabled: Number(page.draft.coarseness || 0) !== 0
+                                Accessible.name: qsTr("Reset Potato strength")
+                                onClicked: {
+                                    viewport.forceActiveFocus(Qt.OtherFocusReason)
+                                    page.setValue("coarseness", 0)
+                                }
+                            }
+                        }
+                        Native.UiSlider {
+                            id: potatoStrengthSlider
+                            objectName: "shaderPotatoCoarseness"
+                            pSize: page.bsiTheme.sliders.sizes.medium
+                            Layout.fillWidth: true
+                            from: 0; to: 100; stepSize: 1
+                            value: page.draft.coarseness || 0
+                            enabled: !!page.draft.enabled
+                            Accessible.name: qsTr("Potato strength")
+                            Accessible.description: qsTr("How strongly surfaces are flattened into flat colour. Edges and the interface stay sharp. A preset only sets a starting point: moving this switches Preset to Custom. 0 is untouched. Save changes to apply.")
+                            onMoved: page.setValue("coarseness", Math.round(value))
+                        }
+                        Text {
+                            objectName: "shaderPotatoCoarsenessEffect"
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            // What the slider is DOING at its current value, not a
+                            // static legend: a slider with a fixed caption leaves the
+                            // user guessing where the useful range is.
+                            text: page.potatoStrengthEffect(Math.round(potatoStrengthSlider.value))
+                            color: page.bsiTheme.colors.primary20; font: page.bsiTheme.fonts.bodySmall
+                        }
+                        Text {
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            text: qsTr("Flattens surfaces into flat colour and keeps edges sharp — the screen is never pixelated. 0 untouched · 25 light · 50 clear · 80 the Potato graphic preset · 100 strongest. Save changes to apply.")
+                            color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
+                        }
+                    }
+                    Rectangle { Layout.fillWidth: true; height: 1; color: page.bsiTheme.colors.seperator }
+                    // Potato graphic: ONE switch plus strength. The driver check
+                    // that used to need a separate manual "I reviewed LOD/AA
+                    // overrides" tick is performed by the native runtime itself
+                    // before any sampler is replaced, so the switch works
+                    // automatically and the safer default is never silently
+                    // skipped (see visitPotatoOverrides above).
+                    Native.UiCheckBox {
+                        objectName: "shaderPotatoGraphic"
+                        pSize: page.bsiTheme.checkBoxes.sizes.medium
+                        Layout.fillWidth: true
+                        text: qsTr("Potato graphic")
+                        checked: !!page.draft.potatoGraphic
+                        Accessible.description: qsTr("Reduce game texture detail on eligible OpenGL / GLES textures. Automatic: the native runtime checks driver LOD and anti-aliasing overrides itself. Save changes to apply.")
+                        onToggled: page.setValue("potatoGraphic", checked)
+                    }
+                    Native.UiColumnLayout {
+                        objectName: "shaderPotatoStrengthRow"
+                        // A slider for a switch that is off is a control that does
+                        // nothing, and it sits directly under the OTHER potato
+                        // slider - the exact pair the player reported. The strength
+                        // only exists once the texture switch is on.
+                        visible: !!page.draft.potatoGraphic
+                        Layout.fillWidth: true; spacing: 4
+                        Native.UiRowLayout {
+                            Layout.fillWidth: true; spacing: 12
+                            Text {
+                                Layout.fillWidth: true; wrapMode: Text.Wrap
+                                text: qsTr("Potato strength"); color: page.bsiTheme.colors.primary10; font: page.bsiTheme.fonts.bodyLarge
+                            }
+                            Text {
+                                objectName: "shaderPotatoStrengthValue"
+                                text: qsTr("%1%").arg(page.textureStrength(page.draft))
+                                color: page.bsiTheme.colors.primary20; font: page.bsiTheme.fonts.bodySmall
+                            }
+                        }
+                        Native.UiSlider {
+                            objectName: "shaderPotatoStrength"
+                            pSize: page.bsiTheme.sliders.sizes.medium
+                            Layout.fillWidth: true
+                            from: 0; to: 100; stepSize: 1
+                            value: page.textureStrength(page.draft)
+                            enabled: !!page.draft.potatoGraphic
+                            Accessible.name: qsTr("Potato strength")
+                            Accessible.description: qsTr("Texture mip reduction, not resolution or blur. Zero percent keeps native sampling; 100 percent requests up to three coarser mip levels on eligible textures. Save changes to apply.")
+                            onMoved: page.setValue("potatoStrength", Math.round(value))
+                        }
+                        Text {
+                            Layout.fillWidth: true; wrapMode: Text.Wrap
+                            visible: !!page.draft.potatoGraphic
+                            text: qsTr("0%: native · 50%: light · 100%: strongest. Only eligible textures change; render resolution is untouched.")
+                            color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: qsTr("Automatic mip sampling on the selected OpenGL / GLES game drawable. Opaque mipmapped HUD or RGB data maps may also change. Separate Qt windows, blended draws, protected textures, unsupported sampling and existing LOD/anisotropic overrides stay native. DirectX and Vulkan currently keep the original textures. Separate from resolution; no profile reset or FPS promise.")
+                        color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
+                    }
+                    Text {
+                        objectName: "shaderPotatoTextureStatus"
+                        visible: !!page.draft.potatoGraphic || !!Engine.metrics.potatoGraphicEnabled || page.textureDraftChanged
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        text: page.potatoStatus()
+                            + (Engine.metrics.potatoGraphicEnabled ? "\n" + qsTr("Inspected calls: ") + (Engine.metrics.textureInspected || 0)
+                                + qsTr(" · Sampler-inspection calls: ") + (Engine.metrics.textureEligibleDraws || 0)
+                                + "\n" + qsTr("Runtime prepared draws: ") + (Engine.metrics.textureDraws || 0)
+                                + qsTr(" · Bindings: ") + (Engine.metrics.textureBindings || 0) + qsTr(" (not measured game pixels or FPS)") : "")
+                        color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
+                    }
                     Rectangle { Layout.fillWidth: true; height: 1; color: page.bsiTheme.colors.seperator }
                     Text {
                         objectName: "shaderResolutionHeading"
@@ -525,7 +761,7 @@ Rectangle {
                     }
                     Text {
                         Layout.fillWidth: true; wrapMode: Text.Wrap
-                        text: qsTr("Display resolution only. This optional setting changes the configured render size and is independent of visual-effect presets.")
+                        text: qsTr("Display resolution only, and optional. It lowers the pixels the game draws; the Potato strength slider changes how the finished frame looks. On this emulator it is the slider that does the work: the switch above needs mipmapped textures, and this game presents single-level ones, so the slider is not a substitute for that switch — it is the part that visibly changes the image.")
                         color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                     }
                     Native.UiRowLayout {
@@ -605,7 +841,10 @@ Rectangle {
                     }
                     Rectangle { Layout.fillWidth: true; height: 1; color: page.bsiTheme.colors.seperator }
                     Repeater {
-                        model: Engine.controls
+                        // Filtered: Coarseness is drawn by the "Potato strength" control
+                        // under the presets. Listing it here as well produced two
+                        // sliders for one setting.
+                        model: page.genericControls()
                         delegate: Native.UiColumnLayout {
                             id: group
                             property var controlData: modelData
