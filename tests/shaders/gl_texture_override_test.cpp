@@ -61,6 +61,8 @@ struct Fake {
     std::vector<I> createdMinFilters;
     bool protectionExtension=false,protectedContext=false,protectedTexture=false,incompleteExtensions=false;
     I extensionCount=0,illegalQueries=0,flagsQueries=0,textureProtectionQueries=0;
+    // How many times generation was ATTEMPTED, whether or not it worked.
+    I generationAttempts=0;
     I active=3,program=1,depthWrite=1,depthFunction=0x0203,depthBits=24,framebuffer=0;
     I depthWriteQueries=0,depthFunctionQueries=0,depthAttachmentQueries=0,shaderQueries=0;
     bool depth=true,blend=false,mips=true,colorWrite=true,drawBufferNone=false;
@@ -96,6 +98,15 @@ void GL_CALL getInteger(U name,I *out){
     case 0x0b74:++g.depthFunctionQueries;*out=g.depthFunction;break;
     case 0x84e0:*out=0x84c0+g.active;break;
     case 0x8069:*out=I(g.textures.at(std::size_t(g.active)));break;
+    // Each API defines only one of these. ANSWERING BOTH WOULD HIDE A REAL BUG:
+    // querying a desktop-only enum on GLES (or the reverse) is GL_INVALID_ENUM,
+    // and that error lands in the GAME's queue, not ours.
+    case 0x8d67:
+        require(!g.desktop,"TEXTURE_BINDING_EXTERNAL_OES is a GLES enum; querying it on desktop core is an error");
+        *out=0;break;
+    case 0x84f6:
+        require(g.desktop,"TEXTURE_BINDING_RECTANGLE is a desktop enum; querying it on GLES is an error");
+        *out=0;break;
     case 0x8919:*out=I(g.bindings.at(std::size_t(g.active)));break;
     case 0x8ca6:*out=g.framebuffer;break;case 0x8caa:*out=g.readFramebuffer;break;
     case 0x0c02:*out=g.readBufferNone?0:g.readFramebuffer?0x8ce0:0x0405;break;
@@ -230,6 +241,13 @@ void GL_CALL namedRenderbuffer(U name,U key,I *out){
     ++g.namedQueries;const auto &v=g.namedRenderbuffers.at(name);require(v.live,"no RBO query on uncreated name");
     switch(key){case 0x8d42:*out=v.width;break;case 0x8d43:*out=v.height;break;case 0x8d44:*out=v.format;break;case 0x8cab:*out=v.samples;break;default:require(false,"legal named RBO parameter only");}
 }
+// A driver that exposes chain generation and then does nothing. Production may
+// not treat a successful call as proof: it re-inspects the level count, and a
+// texture that is still single-level must fall back to the existing refusal.
+void GL_CALL generateButNothing(U target){
+    require(target==0x0de1,"chain generation is a 2D texture operation");
+    ++g.generationAttempts;
+}
 void GL_CALL unexpected(){require(false,"protected GL pipeline must stop before allocating/compiling/drawing");}
 void *resolve(const char *name,void*){
     if(g.missingBiasQuery&&std::strcmp(name,"glGetFloatv")==0)return nullptr;
@@ -245,6 +263,7 @@ void *resolve(const char *name,void*){
     ENTRY(GetSamplerParameterfv,samplerFloat);ENTRY(GetFramebufferAttachmentParameteriv,attachment);ENTRY(CheckFramebufferStatus,framebufferStatus);ENTRY(GenSamplers,gen);
     ENTRY(DeleteSamplers,remove);ENTRY(SamplerParameteri,parameterInt);ENTRY(SamplerParameterf,parameterFloat);
     ENTRY(SamplerParameterfv,parameterVector);ENTRY(BindSampler,bind);
+    ENTRY(GenerateMipmap,generateButNothing);
 #undef ENTRY
     // GlPipeline loads its complete API table before inspecting protection.
     // None of those other entry points may actually execute in rejection tests.
@@ -387,7 +406,14 @@ int main(){
         // A single-level resource: the base-only filter is recorded as an
         // observation, and the REAL blocker (one effective level) is refused.
         // No level is invented, no filter is rewritten and nothing is bound.
-        require(quality.initialize(resolve,nullptr,&detail)&&!quality.begin(TextureQuality::Strong,true,4,&detail),"valid base-only single-level sources stay native");
+        // The fixture's driver ACCEPTS generation and then does nothing, which is
+        // the case production must not be fooled by. It must attempt generation,
+        // re-inspect, still see one level, and refuse exactly as before. A no-op
+        // call is never evidence of a chain.
+        require(quality.initialize(resolve,nullptr,&detail)&&!quality.begin(TextureQuality::Strong,true,4,&detail),
+                "a driver that declines to generate leaves a one-level source native");
+        require(g.generationAttempts>0,"generation must have been ATTEMPTED and then verified, not skipped");
+        require(g.highestLevel==1,"no level may be reported that the driver did not actually create");
         require(detail.find("base-only-filter=2")!=std::string::npos&&detail.find("incomplete-required-level=0")!=std::string::npos
                 &&detail.find("single-level=2")!=std::string::npos&&detail.find("failed-level=-1")!=std::string::npos
                 &&detail.find("only one effective mip level")!=std::string::npos

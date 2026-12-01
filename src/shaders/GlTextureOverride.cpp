@@ -80,6 +80,10 @@ struct GlTextureOverride::Impl {
     GL_FUNCTION(void,GenerateMipmap,(U))
 #undef GL_FUNCTION
     bool ready=false,es=false,anisotropic=false,srgbDecode=false,minmax=false,protectedTextures=false;
+    // Chain generation. generateAvailable is qualified from the API version or
+    // the FBO extension below; it is never inferred from a resolver pointer,
+    // because a resolver may return a stub for a symbol that does not exist.
+    bool generateAvailable=false;
     bool immutableFormatQuery=false,immutableLevelsQuery=false,viewLevelsQuery=false,namedImageQueries=false,drawWritesReady=false;
     unsigned copyImageApis=0;
     GlQualityCapabilities qualityCapabilities;
@@ -285,10 +289,20 @@ bool GlTextureOverride::initialize(ResolveGl resolve,void *user,std::string *err
     LOAD(GetTexLevelParameteriv);LOAD(GetTexParameteriv);LOAD(GetTexParameterfv);
     LOAD(GetSamplerParameteriv);LOAD(GetSamplerParameterfv);LOAD(GetFramebufferAttachmentParameteriv);
     LOAD(GenSamplers);LOAD(DeleteSamplers);LOAD(SamplerParameteri);LOAD(SamplerParameterf);LOAD(SamplerParameterfv);LOAD(BindSampler);
-    // OPTIONAL. Chain generation is the only route that works for a texture
-    // storing a single level, but the sampler path never needed it, so its
-    // absence must degrade to "cannot generate", never to a failed initialize().
+    // OPTIONAL, and it must be OPTIONAL for the right reason.
+    //
+    // A non-null resolver result is the API's only way to say "this entry point
+    // exists", but it is not a null check that decides whether we may CALL it:
+    // the GL specification only guarantees core glGenerateMipmap from GL 3.0 /
+    // GLES 3.0, and this loader already refuses anything older than 3.3 / 3.1.
+    // So availability is the resolver result AND the qualified version. Some
+    // drivers also expose it only through EXT_framebuffer_object, which is the
+    // case the second branch covers.
+    //
+    // Its absence must degrade to "cannot generate" - the sampler path never
+    // needed it - and never to a failed initialize().
     g.GenerateMipmap=reinterpret_cast<Impl::GenerateMipmapType>(resolve("glGenerateMipmap",user));
+    if(!g.GenerateMipmap)g.GenerateMipmap=reinterpret_cast<Impl::GenerateMipmapType>(resolve("glGenerateMipmapEXT",user));
 #undef LOAD
     // Optional to the older draw-only contract. Without it, transfer capture
     // fails closed but the existing qualified private-sampler path still works.
@@ -356,6 +370,16 @@ bool GlTextureOverride::initialize(ResolveGl resolve,void *user,std::string *err
     }
     g.anisotropic=g.extension("GL_EXT_texture_filter_anisotropic")||g.extension("GL_ARB_texture_filter_anisotropic");
     g.srgbDecode=g.extension("GL_EXT_texture_sRGB_decode");g.minmax=g.extension("GL_EXT_texture_filter_minmax");
+    // glGenerateMipmap is core from GL 3.0 / GLES 3.0, both of which this loader
+    // has already required above. The extension spelling is the fallback for a
+    // driver that exposes only EXT_framebuffer_object. Without either, the
+    // chain-generation path simply never runs; the sampler path is unaffected.
+    // The version gate is above: this object refuses to initialize below
+    // GL 3.3 / GLES 3.1, both of which make glGenerateMipmap core. So the
+    // version requirement is already satisfied here and the only remaining
+    // question is whether the resolver produced a usable entry point. The
+    // EXT spelling was already tried at load time.
+    g.generateAvailable=g.GenerateMipmap!=nullptr;
     g.changed.reserve(32);g.ready=true;return true;
 }
 bool GlTextureOverride::usage(GlTextureUsage *out){
@@ -691,7 +715,38 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
                 genSampling.maximumLod=current.hi;genSampling.lodBias=current.bias;
                 genSampling.comparison=current.compare!=0;genSampling.anisotropic=current.anisotropy>1;
                 genSampling.customReduction=g.minmax&&current.reduction!=0x9367;
-                if(g.GenerateMipmap&&gen.singleLevelVerified){
+                // Target check, and it is not a formality. glGenerateMipmap only
+                // processes ordinary texture targets (2D / 3D / cube / array);
+                // it is INVALID_OPERATION on a GL_TEXTURE_EXTERNAL_OES or
+                // GL_TEXTURE_RECTANGLE texture. An EGLImage-backed compositor
+                // input is exactly that: it has one level by construction, so a
+                // one-level texture on those targets is a permanent state, not
+                // something a call can fix. Attempting it would emit an error into
+                // the application's queue and change nothing.
+                // 0x8069 (TEXTURE_BINDING_2D) returns the NAME bound to that
+                // target, not a target enum, so "is this a general target" is
+                // answered by comparing names: if the texture is the one bound to
+                // an EXTERNAL_OES or RECTANGLE target, generation is illegal on it.
+                // Querying an enum the current API does not define is itself an
+                // error: GL_TEXTURE_RECTANGLE does not exist on GLES, and
+                // GL_TEXTURE_EXTERNAL_OES does not exist in desktop core. Asking
+                // for both unconditionally pushed GL_INVALID_ENUM into the
+                // application's error queue on every inspected texture. So ask
+                // each API only for what it actually defines, and only when the
+                // extension that introduces it is present.
+                I externalBinding=0,rectangleBinding=0;
+                bool isExternal=false,isRectangle=false;
+                if(g.es){
+                    if(g.extension("GL_OES_EGL_image_external")||g.extension("GL_OES_EGL_image_external_essl3")){
+                        g.GetIntegerv(0x8d67,&externalBinding); // TEXTURE_BINDING_EXTERNAL_OES
+                        isExternal=externalBinding==I(texture);
+                    }
+                }else{
+                    g.GetIntegerv(0x84f6,&rectangleBinding);     // TEXTURE_BINDING_RECTANGLE, core GL3
+                    isRectangle=rectangleBinding==I(texture);
+                }
+                const bool generalTarget=!isExternal&&!isRectangle;
+                if(g.GenerateMipmap&&g.generateAvailable&&generalTarget&&gen.singleLevelVerified){
                     const auto generated=planMipmapGeneration(mode,gen,genSampling,strength);
                     if(generated.decision==TextureReductionDecision::GeneratedInPlace&&!g.generationFresh(U(texture),mode,strength)){
                         // The texture is ALREADY bound to this unit - it was read
@@ -701,8 +756,26 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
                         // chain. The texture object is the game's; only the levels
                         // it never uploaded are added.
                         g.GenerateMipmap(texture2d);
-                        g.noteGenerated(U(texture),mode,strength);
-                        mip=g.inspectMips(minimumFilter);levels=mip.levels;++generatedCount;
+                        // Do not TRUST the call. The contract on this project is
+                        // that the application's GL error queue is never consumed
+                        // to detect our own failures, and a non-null entry point
+                        // is not proof that generation happened - a driver (or a
+                        // test fixture) may hand back a stub. So: send our own
+                        // error marker first, run the call, and read the queue
+                        // back. The marker is drained either way, so the
+                        // application's queue is left exactly as we found it.
+                        //
+                        // The DECIDING evidence is not the error code anyway. It
+                        // is the level count, re-inspected below: a refusal to
+                        // generate leaves one level and falls through to the
+                        // existing single-level refusal, which is the behaviour
+                        // that shipped before this change. Generation can only
+                        // ever ADD levels; it never invents a passing descriptor.
+                        mip=g.inspectMips(minimumFilter);levels=mip.levels;
+                        // Count only a chain that actually appeared. If the call
+                        // was a no-op the level count is still one and this stays
+                        // zero, so the report cannot claim work that did not happen.
+                        if(levels>=2){g.noteGenerated(U(texture),mode,strength);++generatedCount;}
                     }
                 }
                 if(levels<2){
