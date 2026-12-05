@@ -123,8 +123,7 @@ ApplicationWindow {
             sourceComponent: WebEngineView {
                 id: browser
                 objectName: "chromiumWorkspace"
-                url: (typeof webDesignUi !== "undefined" && webDesignUi)
-                    ? "qrc:/bsi-web/design/index.html" : "qrc:/bsi-web/index.html"
+                url: "qrc:/bsi-web/index.html"
                 webChannel: channel
                 settings.localContentCanAccessRemoteUrls: false
                 settings.localContentCanAccessFileUrls: false
@@ -155,8 +154,7 @@ ApplicationWindow {
                     function onRetryBrowser() { browser.reload(); }
                 }
                 onNavigationRequested: (request) => {
-                    const allowed = request.url.toString();
-                    if (allowed !== "qrc:/bsi-web/index.html" && allowed !== "qrc:/bsi-web/design/index.html")
+                    if (request.url.toString() !== "qrc:/bsi-web/index.html")
                         request.action = WebEngineNavigationRequest.IgnoreRequest;
                 }
                 onLoadingChanged: (request) => {
