@@ -10,10 +10,10 @@ ApplicationWindow {
     onClosing: (close) => { if (backend.busy) close.accepted = false; }
 
     id: window
-    width: 1420
-    height: 920
-    minimumWidth: 980
-    minimumHeight: 640
+    width: 1240
+    height: 800
+    minimumWidth: 900
+    minimumHeight: 600
     function fitToAvailableScreen() {
         const bounds = { x: Screen.virtualX, y: Screen.virtualY,
                          width: Screen.desktopAvailableWidth, height: Screen.desktopAvailableHeight };
