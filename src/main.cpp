@@ -491,6 +491,9 @@ int main(int argc, char *argv[])
 
 #ifdef BSI_CHROMIUM_UI
     engine.rootContext()->setContextProperty(QStringLiteral("webBridge"), &webBridge);
+    // --web-design: open the VOID design shell (src/web/design) instead of the default web UI.
+    engine.rootContext()->setContextProperty(QStringLiteral("webDesignUi"),
+                                             args.contains(QStringLiteral("--web-design")));
     const QUrl mainUrl(chromiumUi
         ? QStringLiteral("qrc:/qt/qml/BSICustomizer/src/qml/ChromiumMain.qml")
         : QStringLiteral("qrc:/qt/qml/BSICustomizer/src/qml/Main.qml"));
