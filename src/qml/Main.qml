@@ -106,107 +106,123 @@ ApplicationWindow {
         animationAllowed: window.visible && window.active && window.visibility !== Window.Minimized
     }
 
+    // Top command deck (prototype "Forge" layout): section groups on one row, the
+    // selected group's pages on a contextual strip below, target picker on the
+    // right. Object names are kept so existing automation still finds them.
+    readonly property var navGroups: [
+        {label:"HOME",icon:Icons.dashboard,route:0,children:[]},
+        {label:"PATCHER",icon:Icons.theme,route:1,children:[1,2,3,4,5,6,13]},
+        {label:"PRESENCE",icon:Icons.discord,route:7,children:[7,8]},
+        {label:"APP",icon:Icons.settings,route:-1,children:[]},
+        {label:"TOOLS",icon:Icons.debloat,route:9,children:[9,10]},
+        {label:"RECOVERY",icon:Icons.integrity,route:11,children:[]},
+        {label:"COLLECTION",icon:Icons.images,route:12,children:[]}
+    ]
+    function groupOf(page) {
+        for (let i = 0; i < navGroups.length; ++i) {
+            const g = navGroups[i];
+            if (g.route === page || g.children.indexOf(page) >= 0) return i;
+        }
+        return -1;
+    }
+    // Which group's strip is open. Follows the current page; a group click opens its strip.
+    property int openGroup: groupOf(12)
+
     Rectangle {
         id: rail; objectName: "studioSidebar"
-        anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
-        width: 200; color: "transparent"; visible: auth.authorized
-        Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: Theme.border }
-        MicroLabel { x: 26; y: 37; text: "BSI / 4.0.1"; color: Theme.tertiary; font.pixelSize: 9 }
-        ScrollView {
-            id: navScroll
-            anchors.top: parent.top; anchors.topMargin: 105; anchors.bottom: railFooter.top; anchors.bottomMargin: 20
-            anchors.left: parent.left; anchors.right: parent.right
-            contentWidth: availableWidth; clip: true; ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-            Column {
-                width: navScroll.availableWidth; spacing: 7
-                Repeater {
-                    model: [
-                        {label:"HOME",icon:Icons.dashboard,route:0,children:[]},
-                        {label:"PATCHER",icon:Icons.theme,route:1,children:[1,2,3,4,5,6,13]},
-                        {label:"PRESENCE",icon:Icons.discord,route:7,children:[7,8]},
-                        {label:"APP",icon:Icons.settings,route:-1,children:[]},
-                        {label:"TOOLS",icon:Icons.debloat,route:9,children:[9,10]},
-                        {label:"RECOVERY",icon:Icons.integrity,route:11,children:[]},
-                        {label:"COLLECTION",icon:Icons.images,route:12,children:[]}
-                    ]
-                    delegate: Column {
-                        id: navGroup
-                        required property var modelData
-                        required property int index
-                        property bool expanded: false
-                        readonly property bool selected: pages.currentIndex === modelData.route || modelData.children.indexOf(pages.currentIndex)>=0
-                        onSelectedChanged: if (selected && modelData.children.length > 0) expanded = true
-                        width: parent.width; spacing: 3
-                        AbstractButton {
-                            id: navButton; objectName: "navGroup" + navGroup.index
-                            width: parent.width; height: 42; Accessible.name: navGroup.modelData.label
-                            background: Rectangle {
-                                radius: 10
-                                color: navButton.hovered ? Theme.hoverFill : "transparent"
-                                Behavior on color { ColorAnimation { duration: Theme.motionDuration } }
-                                Rectangle { visible: navGroup.selected; x: 0; width: 2; height: 18; radius: 1; anchors.verticalCenter: parent.verticalCenter; color: Theme.accent }
-                            }
-                            contentItem: Item {
-                                Image { x: 26; anchors.verticalCenter: parent.verticalCenter; width: 16; height: 16; source: Icons.icon(navGroup.modelData.icon,navGroup.selected ? Theme.text : Theme.tertiary); sourceSize: Qt.size(16,16) }
-                                MicroLabel { x: 54; anchors.verticalCenter: parent.verticalCenter; text: navGroup.modelData.label; color: navGroup.selected ? Theme.text : Theme.textDim; font.pixelSize: 10 }
-                                Rectangle { visible: navGroup.modelData.route===11; width: 4; height: 4; radius: 2; x: 158; anchors.verticalCenter: parent.verticalCenter; color: Theme.accent }
-                                Text { visible: navGroup.modelData.route===12 || navGroup.modelData.children.length>0; anchors.right: parent.right; anchors.rightMargin: 19; anchors.verticalCenter: parent.verticalCenter; text: navGroup.selected || navGroup.expanded ? "⌄" : "›"; color: Theme.tertiary; font.pixelSize: 12 }
-                            }
-                            onClicked: {
-                                if(navGroup.modelData.route===-1) { settingsPanel.currentTab=0; settingsPanel.open(); }
-                                else if(navGroup.modelData.children.length>0) { navGroup.expanded=!navGroup.expanded; }
-                                else window.navigatePage(navGroup.modelData.route);
-                            }
-                        }
-                        Column {
-                            width: parent.width; visible: height > 0; spacing: 2; clip: true
-                            height: navGroup.expanded ? implicitHeight : 0
-                            opacity: navGroup.expanded ? 1 : 0
-                            enabled: navGroup.expanded
-                            Behavior on height { NumberAnimation { duration: Theme.revealDuration; easing.type: Easing.OutCubic } }
-                            Behavior on opacity { NumberAnimation { duration: Theme.motionDuration } }
-                            Repeater {
-                                model: navGroup.modelData.children
-                                AbstractButton {
-                                    id: subButton; required property int modelData
-                                    objectName: "featureNav" + modelData
-                                    Accessible.name: window.featurePages[subButton.modelData].label
-                                    width: parent.width; height: 33
-                                    background: Rectangle {
-                                        radius: 8; color: subButton.hovered ? Theme.hoverFill : "transparent"
-                                        Behavior on color { ColorAnimation { duration: Theme.motionDuration } }
-                                    }
-                                    contentItem: Text { leftPadding: 54; verticalAlignment: Text.AlignVCenter; text: window.featurePages[subButton.modelData].label; color: pages.currentIndex===subButton.modelData ? Theme.text : Theme.textDim; font.family: Theme.bodyFont; font.pixelSize: 11; elide: Text.ElideRight }
-                                    onClicked: window.navigatePage(modelData)
-                                }
-                            }
-                        }
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: topbar.bottom
+        height: 50; color: "transparent"; visible: auth.authorized
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border }
+        RowLayout {
+            anchors.fill: parent; anchors.leftMargin: 32; anchors.rightMargin: 32; spacing: 4
+            Repeater {
+                model: window.navGroups
+                delegate: AbstractButton {
+                    id: navButton
+                    required property var modelData
+                    required property int index
+                    readonly property bool selected: window.groupOf(pages.currentIndex) === index
+                    objectName: "navGroup" + index
+                    Accessible.name: modelData.label
+                    Layout.preferredHeight: 34
+                    implicitWidth: navGroupLabel.implicitWidth + 44
+                    background: Rectangle {
+                        radius: 10
+                        color: navButton.hovered ? Theme.hoverFill : (navButton.selected ? Theme.raised : "transparent")
+                        Behavior on color { ColorAnimation { duration: Theme.motionDuration } }
+                        Rectangle { visible: navButton.selected; anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; width: 18; height: 2; radius: 1; color: Theme.accent }
+                    }
+                    contentItem: Row {
+                        spacing: 8; leftPadding: 12
+                        Image { anchors.verticalCenter: parent.verticalCenter; width: 15; height: 15; sourceSize: Qt.size(15, 15); source: Icons.icon(navButton.modelData.icon, navButton.selected ? Theme.text : Theme.tertiary) }
+                        MicroLabel { id: navGroupLabel; anchors.verticalCenter: parent.verticalCenter; text: navButton.modelData.label; color: navButton.selected ? Theme.text : Theme.textDim; font.pixelSize: 10 }
+                    }
+                    onClicked: {
+                        if (navButton.modelData.route === -1) { settingsPanel.currentTab = 0; settingsPanel.open(); }
+                        else if (navButton.modelData.children.length > 0) window.openGroup = navButton.index;
+                        else { window.openGroup = -1; window.navigatePage(navButton.modelData.route); }
                     }
                 }
             }
-        }
-        ColumnLayout {
-            id: railFooter; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; anchors.margins: 20; spacing: 15
-            MicroLabel { text: qsTr("ACTIVE TARGET"); font.pixelSize: 8; color: Theme.tertiary }
+            Item { Layout.fillWidth: true }
             StudioComboBox {
-                id: targetPicker; objectName: "shellTargetPicker"; Layout.fillWidth: true; implicitHeight: 30; font.pixelSize: 10
+                id: targetPicker; objectName: "shellTargetPicker"
+                Layout.preferredWidth: 240; Layout.preferredHeight: 30; font.pixelSize: 10
                 enabled: !backend.busy; model: backend.installs; textRole: "profile"
                 currentIndex: backend.installs.findIndex(i => i.exe === backend.exePath)
                 displayText: currentText || qsTr("Select target on Home")
                 onActivated: backend.useInstall(currentIndex)
             }
-            RowLayout {
-                Layout.fillWidth: true
-                // Settings has one sidebar destination: APP above; no duplicate footer shortcut.
-                Item { Layout.fillWidth: true }
-                CircleButton { text: qsTr("Application menu"); glyph: "<circle cx='5' cy='12' r='1'/><circle cx='12' cy='12' r='1'/><circle cx='19' cy='12' r='1'/>"; onClicked: appMenu.popup() }
+            CircleButton { text: qsTr("Application menu"); glyph: "<circle cx='5' cy='12' r='1'/><circle cx='12' cy='12' r='1'/><circle cx='19' cy='12' r='1'/>"; onClicked: appMenu.popup() }
+        }
+    }
+
+    // Contextual strip: the pages of the open group. Collapses for groups with no pages.
+    Rectangle {
+        id: strip; objectName: "navStrip"
+        readonly property var group: window.openGroup >= 0 ? window.navGroups[window.openGroup] : null
+        readonly property bool shown: auth.authorized && group !== null && group.children.length > 0
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: rail.bottom
+        height: shown ? 42 : 0; clip: true; color: "transparent"
+        Behavior on height { NumberAnimation { duration: Theme.revealDuration; easing.type: Easing.OutCubic } }
+        Connections {
+            target: pages
+            function onCurrentIndexChanged() { const g = window.groupOf(pages.currentIndex); if (g >= 0) window.openGroup = g; }
+        }
+        Row {
+            anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 32; spacing: 4
+            Repeater {
+                model: strip.group ? strip.group.children : []
+                delegate: AbstractButton {
+                    id: subButton
+                    required property int modelData
+                    readonly property bool current: pages.currentIndex === modelData
+                    objectName: "featureNav" + modelData
+                    Accessible.name: window.featurePages[modelData].label
+                    height: 30
+                    implicitWidth: subText.implicitWidth + 28
+                    background: Rectangle {
+                        radius: 8
+                        color: subButton.current ? Theme.raised : (subButton.hovered ? Theme.hoverFill : "transparent")
+                        Behavior on color { ColorAnimation { duration: Theme.motionDuration } }
+                        Rectangle { visible: subButton.current; x: 0; anchors.verticalCenter: parent.verticalCenter; width: 2; height: 14; radius: 1; color: Theme.accent }
+                    }
+                    contentItem: Text {
+                        id: subText; leftPadding: 12; rightPadding: 12; verticalAlignment: Text.AlignVCenter
+                        text: window.featurePages[subButton.modelData].label
+                        color: subButton.current ? Theme.text : Theme.textDim
+                        font.family: Theme.bodyFont; font.pixelSize: 11
+                    }
+                    onClicked: window.navigatePage(subButton.modelData)
+                }
             }
         }
     }
+
     Item {
         id: topbar
-        anchors.left: rail.right; anchors.right: parent.right; anchors.top: parent.top
-        anchors.leftMargin: 32; anchors.rightMargin: 32; height: 104; visible: auth.authorized
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+        anchors.leftMargin: 32; anchors.rightMargin: 32; height: 60; visible: auth.authorized
         MouseArea { anchors.fill: parent; onPressed: window.startSystemMove(); onDoubleClicked: window.visibility===Window.Maximized ? window.showNormal() : window.showMaximized() }
         RowLayout {
             anchors.fill: parent; spacing: 12
@@ -263,7 +279,7 @@ ApplicationWindow {
 
     LoadingStrip {
         objectName: "shellLoadingStrip"
-        anchors.left: rail.right; anchors.right: parent.right; anchors.top: topbar.bottom
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: strip.bottom
         z: 10
         busy: auth.authorized && (backend.busy ||
               (pages.children[pages.currentIndex] && pages.children[pages.currentIndex].status === Loader.Loading))
@@ -272,8 +288,8 @@ ApplicationWindow {
 
     ColumnLayout {
         id: shell
-        anchors.top: topbar.bottom; anchors.bottom: parent.bottom
-        anchors.left: rail.right; anchors.right: parent.right
+        anchors.top: strip.bottom; anchors.bottom: parent.bottom
+        anchors.left: parent.left; anchors.right: parent.right
         anchors.leftMargin: 32; anchors.rightMargin: 32; anchors.bottomMargin: 22
         visible: auth.authorized
         spacing: 10

@@ -18,23 +18,23 @@ QtObject {
     readonly property color accent: themes.accentColor
     readonly property color accentSoft: Qt.alpha(accent, 0.08)
     readonly property color accentText: dark ? "#c3b6ff" : "#6143da"
-    readonly property color window: dark ? "#0A0A0E" : "#f4f4f8"
+    readonly property color window: dark ? "#060807" : "#f4f4f8"
     readonly property color sidebar: window
     readonly property color topbar: window
-    readonly property color card: dark ? "#111116" : "#ffffff"
-    readonly property color cardLow: dark ? "#0D0D12" : "#f7f7fa"
-    readonly property color raised: dark ? "#17171D" : "#eeeeF4"
-    readonly property color border: dark ? "#12ffffff" : "#16000000"
-    readonly property color borderStrong: dark ? "#29ffffff" : "#30000000"
+    readonly property color card: dark ? "#0c100e" : "#ffffff"
+    readonly property color cardLow: dark ? "#080b0a" : "#f7f7fa"
+    readonly property color raised: dark ? "#161c18" : "#eeeeF4"
+    readonly property color border: dark ? "#12d8faec" : "#16000000"
+    readonly property color borderStrong: dark ? "#29d8faec" : "#30000000"
     readonly property color hairline: border
-    readonly property color text: dark ? "#F2F2F5" : "#17171d"
-    readonly property color textDim: dark ? "#8A8A96" : "#63636f"
-    readonly property color tertiary: dark ? "#5C5C68" : "#777783"
-    readonly property color soft: dark ? "#b1b1bd" : "#494955"
-    readonly property color danger: dark ? "#e59797" : "#ac3549"
-    readonly property color ok: dark ? "#c1c1cc" : "#53604b"
+    readonly property color text: dark ? "#eef5f1" : "#17171d"
+    readonly property color textDim: dark ? "#8fa098" : "#63636f"
+    readonly property color tertiary: dark ? "#55645d" : "#777783"
+    readonly property color soft: dark ? "#c3d1ca" : "#494955"
+    readonly property color danger: dark ? "#e59a9a" : "#ac3549"
+    readonly property color ok: dark ? "#9fd8b4" : "#53604b"
     readonly property color ready: "#C8E86A"
-    readonly property color warn: dark ? "#d2b18d" : "#886339"
+    readonly property color warn: dark ? "#d8bd9f" : "#886339"
 
     // Compatibility aliases used by existing editors and the sign-in gate.
     readonly property color neon: accent
