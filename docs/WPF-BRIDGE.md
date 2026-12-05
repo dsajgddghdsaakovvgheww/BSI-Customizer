@@ -7,7 +7,7 @@ guards, and sign-in gate as the current web UI.
 
 ## Transport
 
-- Pipe name: `\\.\pipe\bsi-customizer-<user-sid>` (per-user, local only).
+- Pipe name: `\\.\pipe\bsi-customizer-<USERNAME>` (per-user, local only). The server starts only with `--bridge-pipe`; it is off by default.
 - Framing: one UTF-8 JSON object per line.
 - Request: `{"id": <int>, "method": "<name>", "args": {...}}`
 - Reply:   `{"id": <int>, "ok": true|false, "value": {...}, "error": "..."}`

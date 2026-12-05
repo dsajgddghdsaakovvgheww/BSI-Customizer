@@ -488,6 +488,7 @@ endif()
 if(BSI_CHROMIUM_UI)
     target_sources(BSICustomizer PRIVATE
         src/chromium/WebBridge.h src/chromium/WebBridge.cpp
+        src/bridge/BridgePipeServer.h src/bridge/BridgePipeServer.cpp
         src/chromium/LocalContentPolicy.h src/chromium/LocalContentPolicy.cpp
         src/chromium/ChromiumTests.cpp)
     target_include_directories(BSICustomizer PRIVATE src)

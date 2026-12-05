@@ -44,6 +44,7 @@
 #include <QQuickWebEngineProfile>
 #include "chromium/LocalContentPolicy.h"
 #include "chromium/WebBridge.h"
+#include "bridge/BridgePipeServer.h"
 int runWebBridgeAccessTest();
 int runChromiumRuntimeTest(QCoreApplication &app);
 #endif
@@ -454,6 +455,13 @@ int main(int argc, char *argv[])
         profile->setUrlRequestInterceptor(new LocalContentPolicy(profile));
     }
     WebBridge webBridge(backend, auth, settings, themes, updates, settingsPanelManualTest);
+    // --bridge-pipe: expose the same WebBridge to the WPF GUI over a local pipe.
+    BridgePipeServer bridgePipe(webBridge);
+    if (args.contains(QStringLiteral("--bridge-pipe")) && !bridgePipe.start()) {
+        std::fprintf(stderr, "Could not open the bridge pipe %s.\n",
+                     qPrintable(BridgePipeServer::pipeNameForCurrentUser()));
+        return 2;
+    }
 #else
     if (args.contains(QStringLiteral("--web-ui"))) {
         std::fprintf(stderr, "Chromium UI is not compiled in. Reconfigure with -DBSI_CHROMIUM_UI=ON.\n");
