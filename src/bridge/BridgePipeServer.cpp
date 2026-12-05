@@ -1,6 +1,6 @@
 #include "BridgePipeServer.h"
 
-#include "WebBridge.h"
+#include "chromium/WebBridge.h"
 
 #include <QByteArray>
 #include <QJsonDocument>
