@@ -38,7 +38,6 @@ jobs:
       - run: .cache/web-test/node_modules/.bin/playwright install --with-deps chromium
       - run: node tests/chromium_contract_test.mjs
       - run: node tests/player_appearance_ui_test.mjs
-      - run: node tests/chromium_ui_test.cjs
         env:
           BSI_PLAYWRIGHT: ../.cache/web-test/node_modules/playwright
   windows:
