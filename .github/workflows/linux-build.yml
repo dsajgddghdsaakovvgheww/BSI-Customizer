@@ -51,11 +51,11 @@ jobs:
       - name: Install Qt
         run: |
           set -euo pipefail
-          arch="$(python -m aqt list-qt linux desktop --arch 6.8.3 | head -n1)"
+          arch="$(aqt list-qt linux desktop --arch 6.8.3 | head -n1)"
           echo "Qt Linux desktop architecture: $arch"
           # QtMultimedia is imported by the app's Workspace QML and is not
           # part of the base archive, so request it explicitly.
-          python -m aqt install-qt "$RUNNER_TEMP/Qt" linux desktop 6.8.3 "$arch" \
+          aqt install-qt --outputdir "$RUNNER_TEMP/Qt" linux desktop 6.8.3 "$arch" \
             --modules qtmultimedia 2>&1 | tee "$RUNNER_TEMP/qt-install.log"
           echo "QT_ROOT_DIR=$RUNNER_TEMP/Qt/6.8.3/$arch" >> "$GITHUB_ENV"
 
