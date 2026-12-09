@@ -34,9 +34,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
-      # Ubuntu 24.04's system Python is externally managed (PEP 668), which
-      # makes install-qt-action's pip call fail before Qt is downloaded.
-      # Give it a toolchain Python that accepts ordinary pip installs.
+      # Ubuntu 24.04 marks its system Python as externally managed (PEP 668),
+      # which blocks the pip install below. Provide a toolchain interpreter.
       - name: Set up Python for the Qt installer
         uses: actions/setup-python@v5
         with:
@@ -51,11 +50,11 @@ jobs:
       - name: Install Qt
         run: |
           set -euo pipefail
-          arch="$(aqt list-qt linux desktop --arch 6.8.3 | head -n1)"
+          arch="$(aqt list-qt linux desktop --arch "$QT_VERSION" | head -n1)"
           echo "Qt Linux desktop architecture: $arch"
           # QtMultimedia is imported by the app's Workspace QML and is not
           # part of the base archive, so request it explicitly.
-          aqt install-qt --outputdir "$RUNNER_TEMP/Qt" linux desktop 6.8.3 "$arch" \
+          aqt install-qt --outputdir "$RUNNER_TEMP/Qt" linux desktop "$QT_VERSION" "$arch" \
             --modules qtmultimedia 2>&1 | tee "$RUNNER_TEMP/qt-install.log"
           config="$(find "$RUNNER_TEMP/Qt" -name Qt6Config.cmake -path '*/lib/cmake/Qt6/*' | head -n1)"
           if [ -z "$config" ]; then
@@ -68,26 +67,23 @@ jobs:
         run: |
           sudo apt-get update
           # ffmpeg supplies the libavcodec/libavformat/libavutil sonames that
-          # QtMultimedia's Linux binary links against at run time.
-          # libgl/libglx/libopengl/libvulkan development files satisfy the
-          # WrapOpenGL and WrapVulkanHeaders checks in Qt 6.8's Gui package.
+          # QtMultimedia's Linux binary links against at run time. The GL, GLX,
+          # OpenGL and Vulkan development files satisfy the WrapOpenGL and
+          # WrapVulkanHeaders checks in Qt 6.8's Gui package configuration.
           sudo apt-get install -y ninja-build libgl1 libegl1 libxkbcommon0 libdbus-1-3 ffmpeg \
             libgl-dev libglx-dev libopengl-dev libvulkan-dev
 
       # Failed-job logs live in blob storage this account cannot read, so each
-      # step copies the tail of its own log into an annotation.
+      # step copies the tail of its own log into an error annotation.
       - name: Configure
         run: |
           set -o pipefail
           if ! cmake -S . -B build -G Ninja \
                -DCMAKE_BUILD_TYPE=Release \
-               -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
-               2>&1 | tee "$RUNNER_TEMP/configure.log"; then
-            { echo "QT_ROOT_DIR=$QT_ROOT_DIR"; \
-              echo "---- Qt6GuiDependencies.cmake ----"; \
-              cat "$QT_ROOT_DIR/lib/cmake/Qt6Gui/Qt6GuiDependencies.cmake" 2>/dev/null || true; \
-              echo "---- configure diagnosis ----"; \
-              grep -n -B2 -A6 -E "NOT_FOUND_MESSAGE|Failed to find required Qt component|Could NOT find" "$RUNNER_TEMP/configure.log" | head -n 80 || true; } | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0} END {print ""}' > "$RUNNER_TEMP/notice"
+               -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" 2>&1 | tee "$RUNNER_TEMP/configure.log"; then
+            { echo "QT_ROOT_DIR=$QT_ROOT_DIR"; tail -n 60 "$RUNNER_TEMP/configure.log"; } \
+              | sed -e 's/%/%25/g' -e 's/\r/%0D/g' \
+              | awk '{printf "%s%%0A", $0} END {print ""}' > "$RUNNER_TEMP/notice"
             printf '::error::Configure failed:%s\n' "$(cat "$RUNNER_TEMP/notice")"
             exit 1
           fi
@@ -96,7 +92,9 @@ jobs:
         run: |
           set -o pipefail
           if ! cmake --build build --parallel 2>&1 | tee "$RUNNER_TEMP/build.log"; then
-            tail -n 60 "$RUNNER_TEMP/build.log" | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0} END {print ""}' > "$RUNNER_TEMP/notice"
+            tail -n 60 "$RUNNER_TEMP/build.log" \
+              | sed -e 's/%/%25/g' -e 's/\r/%0D/g' \
+              | awk '{printf "%s%%0A", $0} END {print ""}' > "$RUNNER_TEMP/notice"
             printf '::error::Build failed:%s\n' "$(cat "$RUNNER_TEMP/notice")"
             exit 1
           fi
@@ -114,7 +112,9 @@ jobs:
           BSI_NO_UPDATER=1 \
           "$GITHUB_WORKSPACE/build/BSI-Customizer" --selftest 2>&1 | tee "$GITHUB_WORKSPACE/selftest.log" || status=$?
           if [ "$status" -ne 0 ]; then
-            tail -n 60 "$GITHUB_WORKSPACE/selftest.log" | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0} END {print ""}' > "$RUNNER_TEMP/notice"
+            tail -n 60 "$GITHUB_WORKSPACE/selftest.log" \
+              | sed -e 's/%/%25/g' -e 's/\r/%0D/g' \
+              | awk '{printf "%s%%0A", $0} END {print ""}' > "$RUNNER_TEMP/notice"
             printf '::error::Self-test failed with exit %s:%s\n' "$status" "$(cat "$RUNNER_TEMP/notice")"
             exit "$status"
           fi
