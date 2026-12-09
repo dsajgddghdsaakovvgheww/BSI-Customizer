@@ -646,9 +646,14 @@ QList<PageUnit> pageUnits(const QByteArray &image)
     for (qsizetype pos = image.indexOf(magic); pos >= 0; pos = image.indexOf(magic, pos + 1)) {
         if (pos + 28 > image.size()) break;
         const quint32 size = ByteUtils::le32(image, pos + 24);
+        const quint32 unitVersion = ByteUtils::le32(image, pos + 8);
+        // Qt 6.12 (unit version >= 0x4f) removed qtVersion and inserted a 16-byte
+        // sourceChecksum after unitSize; only the version field survives, so it gates.
+        const bool modern = unitVersion >= 0x4f;
         const quint32 qt = ByteUtils::le32(image, pos + 12);
-        if (size < 248 || quint64(pos) + quint64(size) > quint64(image.size())) continue;
-        if ((qt >> 16) != 5 && (qt >> 16) != 6) continue;
+        const quint32 minSize = modern ? 216 : 248;
+        if (size < minSize || quint64(pos) + quint64(size) > quint64(image.size())) continue;
+        if (!modern && (qt >> 16) != 5 && (qt >> 16) != 6) continue;
         if (!unitCarriesPage(image, int(pos), size)) continue;
         units << PageUnit { int(pos), ByteUtils::le32(image, pos + 8) };
     }

@@ -12,6 +12,7 @@
 #include <QResource>
 
 #include <cstdio>
+#include <cstring>
 #include <memory>
 
 QT_BEGIN_NAMESPACE
@@ -70,15 +71,26 @@ int runThemeRuntimeTest(const QStringList &args)
     // does. QFile::map cannot load an embedded .qmlc resource on every Qt/OS,
     // so a companion resource alone is not a faithful AOT regression test.
     QByteArray compiled = QResource(QStringLiteral(":/UiThemeObject.qmlc")).uncompressedData();
-    if (compiled.size() >= 248) {
-        const quint32 flags = ByteUtils::le32(compiled, 108);
-        if (!(flags & 2)) {
-            ByteUtils::putLe32(compiled, 108, flags | 2); // StaticData: owned here
-            compiled.replace(76, 16, QCryptographicHash::hash(compiled.mid(92), QCryptographicHash::Md5));
+    const qint64 modernFlagsOff = 76, modernMd5Off = 44, modernMin = 216;
+    const qint64 legacyFlagsOff = 108, legacyMd5Off = 76, legacyMin = 248;
+    if (compiled.size() >= modernMin && memcmp(compiled.constData(), "qv4cdata", 8) == 0) {
+        // Qt 6.12 (unit version >= 0x4f) removed qtVersion and inserted a
+        // 16-byte sourceChecksum after unitSize, shifting flags/md5 down by 32.
+        const bool modern = ByteUtils::le32(compiled, 8) >= 0x4f;
+        const qint64 flagsOff = modern ? modernFlagsOff : legacyFlagsOff;
+        const qint64 md5Off = modern ? modernMd5Off : legacyMd5Off;
+        const qint64 minSize = modern ? modernMin : legacyMin;
+        if (compiled.size() >= minSize) {
+            const quint32 flags = ByteUtils::le32(compiled, flagsOff);
+            if (!(flags & 2)) {
+                ByteUtils::putLe32(compiled, flagsOff, flags | 2); // StaticData: owned here
+                // md5Checksum covers every byte after it, including dependencyMD5Checksum.
+                compiled.replace(md5Off, 16, QCryptographicHash::hash(compiled.mid(md5Off + 16), QCryptographicHash::Md5));
+            }
+            cachedUnit.qmlData = reinterpret_cast<const QV4::CompiledData::Unit *>(compiled.constData());
+            QQmlPrivate::RegisterQmlUnitCacheHook hook { 0, lookupUnit };
+            QQmlPrivate::qmlregister(QQmlPrivate::QmlUnitCacheHookRegistration, &hook);
         }
-        cachedUnit.qmlData = reinterpret_cast<const QV4::CompiledData::Unit *>(compiled.constData());
-        QQmlPrivate::RegisterQmlUnitCacheHook hook { 0, lookupUnit };
-        QQmlPrivate::qmlregister(QQmlPrivate::QmlUnitCacheHookRegistration, &hook);
     }
     bool ok = false;
     {

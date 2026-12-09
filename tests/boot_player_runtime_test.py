@@ -23,15 +23,28 @@ assert provider in ("web", "webfail", "fallback")
 app = QGuiApplication([])
 source = (Path(__file__).resolve().parents[1] / "src/core/BootVideoPatcher.cpp").read_text()
 qml = re.search(r'R"QML\((.*?)\)QML"', source, re.S).group(1)
-html = re.search(r'R"HTML\((.*?)\)HTML"', source, re.S).group(1)
+templates = re.findall(r'R"HTML\((.*?)\)HTML"', source, re.S)
+assert len(templates) == 2
+builtin_page = next(t for t in templates if 'class="ring-track"' in t)
+video_page = next(t for t in templates if 'id="boot-video"' in t)
+html = builtin_page
 assert 'Qt.resolvedUrl("BootScreen.html")' in qml
 assert "webView.settings.localContentCanAccessFileUrls = true" in qml
 assert "webView.settings.playbackRequiresUserGesture = false" in qml
 assert "request.status===WebEngineView.LoadSucceededStatus" in qml
 assert "request.status===WebEngineView.LoadFailedStatus" in qml
 assert "webView.url = htmlUrl;\n            return;" in qml
+assert "root.videoUnavailable = true" in qml
 
 assert 'class="ring-track"' in html and "__BSI_STARTUP_TEXT__" in html
+assert "__VIDEO_BACKGROUND__" not in html
+# Custom MP4 mode gets its own video-only page: the MP4 plays fullscreen with
+# no ring, logo, glow or message overlay. The startup message is only revealed
+# if the video cannot play at all.
+assert "<video" in video_page and "Promo.mp4" in video_page and "__BSI_STARTUP_TEXT__" in video_page
+assert "__BSI_EMULATOR_LOGO__" not in video_page and 'id="boot-video"' in video_page
+assert "ring-track" not in video_page and "<img" not in video_page and 'class="aura"' not in video_page
+assert "__VIDEO_BACKGROUND__" not in video_page
 # The rotating Canvas has transparent padding beyond the arc/shadow so its
 # square item bounds cannot clip into a visible glow box.
 assert "width: Math.max(loadingRingTrack.width * 1.40," in qml
@@ -40,7 +53,7 @@ assert 'objectName: "bsiAuroraHalo"' in qml and "anchors.fill: parent" in qml
 assert "__BSI_LOGO_ELEMENT__" in html and "theme-__BSI_BOOT_THEME__" in html
 assert all(f".theme-{theme}" in html for theme in ("orbit", "pulse", "solar"))
 assert "__BSI_EMULATOR_LOGO__" in qml and "__BSI_WITH_VIDEO__" in qml and "__BSI_BOOT_THEME__" in qml
-assert "Promo.mp4" in source and "__VIDEO_BACKGROUND__" in html
+assert "Promo.mp4" in source and "Promo.mp4" in video_page
 assert 'Assets/BlueStacks.ico' in source and "<span>BS</span>" not in html
 assert 'text: "BS"' not in source
 
@@ -85,8 +98,9 @@ with tempfile.TemporaryDirectory(prefix="boot html ' & Ω ") as tmp:
         runtime_qml = runtime_qml.replace("import QtWebEngine", "import BsiMissingWebEngine")
     qml_path.write_text(runtime_qml)
     html_path = assets / "BootScreen.html"
-    html_path.write_text(html.replace("__BSI_EMULATOR_LOGO__", "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=")
-                         .replace("__VIDEO_BACKGROUND__", "").replace("__BSI_STARTUP_TEXT__", "Evoria is booting…"))
+    html_path.write_text(html.replace("__BSI_LOGO_ELEMENT__", "<div class=\"logo-fallback\"></div>")
+                         .replace("__BSI_BOOT_THEME__", "aurora")
+                         .replace("__BSI_STARTUP_TEXT__", "Evoria is booting…"))
 
     engine = QQmlEngine()
     engine.addImportPath(str(imports))

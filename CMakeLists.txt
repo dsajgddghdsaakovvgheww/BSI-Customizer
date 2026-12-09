@@ -228,6 +228,15 @@ set_target_properties(BSICustomizer PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 
+# GCC -O3 pathologically mis-optimizes this 10k-line regression-driver TU
+# (unbounded compile time and >1.5 GB RSS on small machines). It is a test
+# driver, not perf-critical code; -O1 is identical in behavior. MSVC and
+# other compilers are untouched.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_source_files_properties(src/patch_regression_test.cpp PROPERTIES
+        COMPILE_OPTIONS "-O1")
+endif()
+
 target_compile_definitions(BSICustomizer PRIVATE
     BSI_VERSION="${PROJECT_VERSION}"
 )
@@ -449,7 +458,14 @@ target_link_libraries(BSICustomizer PRIVATE
     Qt6::Qml
     Qt6::Quick
     Qt6::QuickControls2
-    Qt6::Svg Qt6::Multimedia
+    Qt6::Svg
+    # NOTE: no Qt6::Multimedia here on purpose. Nothing in the C++ sources
+    # references it — boot-video playback uses QML MediaPlayer, which the QML
+    # engine resolves at runtime, and this SDK's Qt6 Multimedia is a PySide6
+    # backsupplier whose GL-dependent libs cannot link against this SDK's
+    # GL-less Qt (no GL/X11 dev files in the build environment). An unused
+    # link entry contributes nothing on Windows either, where the QML engine
+    # likewise loads the backend at runtime.
 )
 if(WIN32)
     target_link_libraries(BSICustomizer PRIVATE Crypt32)

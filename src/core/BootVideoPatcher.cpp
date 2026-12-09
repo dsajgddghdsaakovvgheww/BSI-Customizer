@@ -354,7 +354,7 @@ QString qmlStringLiteral(const QString &text)
     return QString::fromUtf8(json.mid(1, json.size() - 2));
 }
 
-QString htmlBootPage(const QString &logoUrl, bool withVideo, const QString &theme, const QString &startupText)
+QString htmlBuiltInPage(const QString &logoUrl, const QString &theme, const QString &startupText)
 {
     QString html = QString::fromUtf8(R"HTML(<!doctype html>
 <html lang="en">
@@ -368,8 +368,6 @@ QString htmlBootPage(const QString &logoUrl, bool withVideo, const QString &them
 html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#050a10}
 body{color:#d8e8f2;font:16px/1.4 "Segoe UI",Arial,sans-serif}
 .boot{position:fixed;inset:0;overflow:hidden;background:radial-gradient(ellipse at 50% 44%,#10263a 0%,#091522 45%,#04080d 100%)}
-.backdrop{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#050a10}
-.shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(3,9,15,.22),rgba(3,9,15,.58))}
 .aura{position:absolute;left:50%;top:45.5%;width:min(88vmin,960px);aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,rgba(73,183,239,.32) 0%,rgba(39,125,182,.18) 34%,rgba(22,67,101,.08) 58%,transparent 73%);filter:blur(24px);animation:aura 5.8s ease-in-out infinite}
 .ring-track{position:absolute;left:50%;top:45.5%;width:min(42vmin,330px);aspect-ratio:1;transform:translate(-50%,-50%);border:1px solid rgba(150,198,225,.44);border-radius:50%;box-shadow:0 0 42px rgba(33,132,193,.12),inset 0 0 28px rgba(37,133,188,.06)}
 .ring{position:absolute;inset:-2px;border-radius:50%;background:conic-gradient(from -126deg,transparent 0deg 12deg,rgba(147,224,255,.24) 58deg,rgba(215,247,255,.98) 190deg,rgba(75,203,255,.95) 272deg,transparent 314deg 360deg);-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 calc(100% - 3px));mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 calc(100% - 3px));filter:drop-shadow(0 0 8px rgba(97,219,255,.88)) drop-shadow(0 0 22px rgba(52,170,233,.44));animation:rotate 3.1s linear infinite}
@@ -400,7 +398,6 @@ body{color:#d8e8f2;font:16px/1.4 "Segoe UI",Arial,sans-serif}
 </head>
 <body>
 <main class="boot theme-__BSI_BOOT_THEME__" aria-label="Emulator startup">
-__VIDEO_BACKGROUND__
 <div class="aura" aria-hidden="true"></div>
 <div class="orbit" aria-hidden="true"></div><div class="orbit orbit-two" aria-hidden="true"></div>
 <div class="pulse" aria-hidden="true"></div><div class="pulse pulse-two" aria-hidden="true"></div><div class="pulse pulse-three" aria-hidden="true"></div>
@@ -411,17 +408,66 @@ __BSI_LOGO_ELEMENT__
 </body>
 </html>
 )HTML");
-    const QString video = withVideo
-        ? QStringLiteral("<video class=\"backdrop\" autoplay muted loop playsinline><source src=\"Promo.mp4\" type=\"video/mp4\"></video><div class=\"shade\"></div>")
-        : QString();
     const QString logo = logoUrl.isEmpty()
         ? QStringLiteral("<div class=\"logo-fallback\" aria-label=\"Emulator icon unavailable\"></div>")
         : QStringLiteral("<img class=\"logo\" src=\"%1\" alt=\"\">").arg(logoUrl);
-    html.replace(QLatin1String("__VIDEO_BACKGROUND__"), video);
     html.replace(QLatin1String("__BSI_LOGO_ELEMENT__"), logo);
     html.replace(QLatin1String("__BSI_BOOT_THEME__"), theme);
     html.replace(QLatin1String("__BSI_STARTUP_TEXT__"), startupText.toHtmlEscaped());
     return html;
+}
+
+// Custom MP4 mode: the video is the boot screen. The page plays Assets/Promo.mp4
+// fullscreen and nothing else - no ring, logo, glow or message over the video.
+// Your startup message is only revealed if the video cannot start playing, so a
+// missing or unsupported file never looks like the built-in animation.
+QString htmlVideoOnlyPage(const QString &startupText)
+{
+    QString html = QString::fromUtf8(R"HTML(<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Emulator startup</title>
+<style>
+*{box-sizing:border-box}
+html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#000}
+.video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+.note{position:fixed;left:12px;right:12px;bottom:6vh;margin:0 auto;padding:0;text-align:center;color:#5f7282;font:12px/1.4 "Segoe UI",Arial,sans-serif;letter-spacing:.8px;opacity:0;transition:opacity .4s ease;pointer-events:none}
+.note.shown{opacity:.9}
+@media(prefers-reduced-motion:reduce){.note{transition:none}}
+</style>
+</head>
+<body>
+<video id="boot-video" class="video" src="Promo.mp4" autoplay muted loop playsinline preload="auto"></video>
+<p id="boot-video-note" class="note" role="status">__BSI_STARTUP_TEXT__</p>
+<script>
+(function () {
+  var video = document.getElementById("boot-video");
+  var note = document.getElementById("boot-video-note");
+  function showNote() { note.className = "note shown"; }
+  function hideNote() { note.className = "note"; }
+  video.addEventListener("playing", hideNote);
+  video.addEventListener("error", showNote);
+  video.addEventListener("stalled", function () { if (video.readyState < 2) showNote(); });
+  var attempt = null;
+  try { attempt = video.play(); } catch (e) { showNote(); }
+  if (attempt && typeof attempt.catch === "function") attempt.catch(function () { showNote(); });
+  window.setTimeout(function () { if (video.paused || video.readyState < 2) showNote(); }, 4000);
+})();
+</script>
+</body>
+</html>
+)HTML");
+    html.replace(QLatin1String("__BSI_STARTUP_TEXT__"), startupText.toHtmlEscaped());
+    return html;
+}
+
+QString htmlBootPage(const QString &logoUrl, bool withVideo, const QString &theme, const QString &startupText)
+{
+    if (withVideo) return htmlVideoOnlyPage(startupText);
+    return htmlBuiltInPage(logoUrl, theme, startupText);
 }
 
 QString externalPlayer(const QString &logoUrl, bool withVideo, const QString &theme, const QString &startupText)
@@ -436,6 +482,7 @@ Item {
     property string bootTheme: "__BSI_BOOT_THEME__"
     property bool withVideo: __BSI_WITH_VIDEO__
     property bool htmlLoaded: false
+    property bool videoUnavailable: false
 
     Rectangle {
         z: -1
@@ -451,7 +498,7 @@ Item {
     Canvas {
         objectName: "bsiAuroraHalo"
         z: 1
-        visible: !root.htmlLoaded && (root.bootTheme === "aurora" || root.bootTheme === "solar")
+        visible: !root.withVideo && !root.htmlLoaded && (root.bootTheme === "aurora" || root.bootTheme === "solar")
         anchors.fill: parent
         opacity: root.bootTheme === "solar" ? 0.68 : 0.86
         onPaint: {
@@ -477,7 +524,7 @@ Item {
     Canvas {
         objectName: "bsiBootNativeAura"
         z: 1
-        visible: !root.htmlLoaded
+        visible: !root.withVideo && !root.htmlLoaded
         anchors.fill: parent
         opacity: 0.72
         onPaint: {
@@ -503,7 +550,7 @@ Item {
     Rectangle {
         id: loadingRingTrack
         z: 2
-        visible: !root.htmlLoaded
+        visible: !root.withVideo && !root.htmlLoaded
         width: Math.min(Math.min(root.width, root.height) * 0.42, 330)
         height: width
         radius: width / 2
@@ -516,7 +563,7 @@ Item {
     }
     Item {
         z: 2
-        visible: !root.htmlLoaded && root.bootTheme === "orbit"
+        visible: !root.withVideo && !root.htmlLoaded && root.bootTheme === "orbit"
         width: loadingRingTrack.width * 1.34
         height: width
         anchors.centerIn: loadingRingTrack
@@ -536,7 +583,7 @@ Item {
     Item {
         objectName: "bsiFallbackOrbitEllipse"
         z: 2
-        visible: !root.htmlLoaded && root.bootTheme === "orbit"
+        visible: !root.withVideo && !root.htmlLoaded && root.bootTheme === "orbit"
         width: loadingRingTrack.width * 1.72
         height: loadingRingTrack.height * 0.72
         anchors.centerIn: loadingRingTrack
@@ -553,7 +600,7 @@ Item {
     }
     Rectangle {
         z: 2
-        visible: !root.htmlLoaded && root.bootTheme === "pulse"
+        visible: !root.withVideo && !root.htmlLoaded && root.bootTheme === "pulse"
         width: loadingRingTrack.width
         height: width
         radius: width / 2
@@ -574,7 +621,7 @@ Item {
     Item {
         objectName: "bsiFallbackOrbit"
         z: 2
-        visible: !root.htmlLoaded && root.bootTheme === "orbit"
+        visible: !root.withVideo && !root.htmlLoaded && root.bootTheme === "orbit"
         width: loadingRingTrack.width * 1.42
         height: width
         anchors.centerIn: loadingRingTrack
@@ -599,7 +646,7 @@ Item {
     Item {
         objectName: "bsiFallbackOrbitTilt"
         z: 2
-        visible: !root.htmlLoaded && root.bootTheme === "orbit"
+        visible: !root.withVideo && !root.htmlLoaded && root.bootTheme === "orbit"
         width: loadingRingTrack.width * 1.72
         height: loadingRingTrack.height * 0.72
         anchors.centerIn: loadingRingTrack
@@ -615,7 +662,7 @@ Item {
         }
     }
     Repeater {
-        model: root.bootTheme === "pulse" && !root.htmlLoaded ? 3 : 0
+        model: !root.withVideo && root.bootTheme === "pulse" && !root.htmlLoaded ? 3 : 0
         delegate: Rectangle {
             id: fallbackPulseRing
             objectName: "bsiFallbackPulse" + index
@@ -644,7 +691,7 @@ Item {
         id: loadingRing
         objectName: "bsiLoadingRing"
         z: 3
-        visible: !root.htmlLoaded
+        visible: !root.withVideo && !root.htmlLoaded
         width: Math.max(loadingRingTrack.width * 1.40,
                         loadingRingTrack.width + Math.min(root.width, root.height) * 0.18)
         height: width
@@ -677,7 +724,7 @@ Item {
     }
     Rectangle {
         z: 4
-        visible: !root.htmlLoaded && root.logoUrl.length === 0
+        visible: !root.withVideo && !root.htmlLoaded && root.logoUrl.length === 0
         width: Math.min(Math.min(root.width, root.height) * 0.16, 112)
         height: width
         radius: width / 2
@@ -690,7 +737,7 @@ Item {
         id: emulatorLogo
         objectName: "bsiEmulatorLogo"
         z: 4
-        visible: !root.htmlLoaded && root.logoUrl.length > 0
+        visible: !root.withVideo && !root.htmlLoaded && root.logoUrl.length > 0
         anchors.centerIn: loadingRingTrack
         width: Math.min(Math.min(root.width, root.height) * 0.23, 190)
         height: width
@@ -708,7 +755,7 @@ Item {
         id: bootStatus
         objectName: "bsiBootStatus"
         z: 5
-        visible: !root.htmlLoaded
+        visible: !root.withVideo && !root.htmlLoaded
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.top: loadingRingTrack.bottom
         anchors.topMargin: Math.max(14, Math.min(root.width, root.height) * 0.035)
@@ -725,6 +772,22 @@ Item {
             NumberAnimation { from: 0.68; to: 0.95; duration: 1700; easing.type: Easing.InOutSine }
             NumberAnimation { to: 0.68; duration: 1700; easing.type: Easing.InOutSine }
         }
+    }
+    Text {
+        objectName: "bsiVideoOnlyNote"
+        z: 6
+        visible: root.withVideo && !root.htmlLoaded && root.videoUnavailable
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Math.max(24, root.height * 0.06)
+        width: Math.max(0, root.width - 32)
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.Wrap
+        text: __BSI_STARTUP_TEXT__
+        textFormat: Text.PlainText
+        color: "#5F7282"
+        font.pixelSize: 12
+        font.letterSpacing: 0.8
     }
     Component.onCompleted: {
         var htmlUrl = Qt.resolvedUrl("BootScreen.html").toString();
@@ -748,7 +811,7 @@ Item {
         var q5 = 'import QtQuick;import QtMultimedia 5.15;Video{z:0;anchors.fill:parent;source:' + mediaUrl
                + ';fillMode:VideoOutput.PreserveAspectCrop;loops:MediaPlayer.Infinite;muted:true;autoPlay:true;Component.onCompleted:play()}';
         try { Qt.createQmlObject(q5, root, "promo5"); }
-        catch(e) { console.warn("This player has no HTML or supported Qt video runtime; showing the native startup animation only."); }
+        catch(e) { root.videoUnavailable = true; console.warn("This player has no HTML or supported Qt video runtime; showing a dark splash instead of the boot video."); }
     }
 }
 )QML");
@@ -780,8 +843,60 @@ void removeGeneratedFallbackObjects(QString &boot)
         boot.remove(range.first, range.second);
 }
 
-QString nativeFallbackComponent(const QString &logoUrl, const QString &theme, const QString &startupText)
+QString nativeFallbackComponent(const QString &logoUrl, const QString &theme, const QString &startupText,
+                                bool withVideo = false, const QString &promoUrl = QString())
 {
+    if (withVideo) {
+        // Last-resort surface for Custom MP4 mode: a black page that only tries
+        // to play Promo.mp4 (absolute URL, since the inline fallback's relative
+        // URLs resolve against the executable resource, not Assets/). If no
+        // supported Qt video runtime exists, the startup message is shown in
+        // small print - never the built-in ring/logo animation over the video.
+        QString qml = QString::fromUtf8(R"QML(Component {
+    id: bsiNativeStartupComponent
+    Item {
+        id: nativeBootRoot
+        objectName: "bsiNativeBootFallback"
+        anchors.fill: parent
+        property string bootTheme: "__BSI_BOOT_THEME__"
+        property bool videoUnavailable: false
+        Rectangle {
+            anchors.fill: parent
+            color: "#000000"
+        }
+        Text {
+            objectName: "bsiNativeBootVideoNote"
+            visible: nativeBootRoot.videoUnavailable
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: Math.max(24, parent.height * 0.06)
+            width: Math.max(0, parent.width - 32)
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            text: __BSI_STARTUP_TEXT__
+            textFormat: Text.PlainText
+            color: "#5F7282"
+            font.pixelSize: 12
+            font.letterSpacing: 0.8
+        }
+        Component.onCompleted: {
+            var mediaUrl = JSON.stringify("__BSI_PROMO_URL__");
+            var q6 = 'import QtQuick;import QtMultimedia;Item{z:0;anchors.fill:parent;VideoOutput{id:v;anchors.fill:parent;fillMode:VideoOutput.PreserveAspectCrop}MediaPlayer{id:m;source:' + mediaUrl + ';loops:MediaPlayer.Infinite;videoOutput:v;audioOutput:AudioOutput{muted:true}Component.onCompleted:play()}}';
+            try { Qt.createQmlObject(q6, nativeBootRoot, "promo6"); return; } catch (e) {}
+            var q5 = 'import QtQuick;import QtMultimedia 5.15;Video{z:0;anchors.fill:parent;source:' + mediaUrl + ';fillMode:VideoOutput.PreserveAspectCrop;loops:MediaPlayer.Infinite;muted:true;autoPlay:true;Component.onCompleted:play()}';
+            try { Qt.createQmlObject(q5, nativeBootRoot, "promo5"); return; }
+            catch (e) {
+                nativeBootRoot.videoUnavailable = true;
+                console.warn("This player has no supported Qt video runtime; showing a dark splash instead of the boot video.");
+            }
+        }
+    }
+})QML");
+        qml.replace(QLatin1String("__BSI_PROMO_URL__"), promoUrl);
+        qml.replace(QLatin1String("__BSI_BOOT_THEME__"), theme);
+        qml.replace(QLatin1String("__BSI_STARTUP_TEXT__"), qmlStringLiteral(startupText));
+        return qml;
+    }
     QString qml = QString::fromUtf8(R"QML(Component {
     id: bsiNativeStartupComponent
     Item {
@@ -1272,7 +1387,8 @@ Result patch(const QString &exePath, int holdMs, const QString &requestedMode, c
         "onLoaded:{%3}"
         "onStatusChanged:{if(status===Loader.Error){console.warn(\"External boot QML failed; using native splash\");source=\"\";sourceComponent=bsiNativeStartupComponent}}}"
     ).arg(loaderId, helperUrl, readyHide)
-        + nativeFallbackComponent(logoUrl, theme, startupText)
+        + nativeFallbackComponent(logoUrl, theme, startupText, withVideo,
+                                  withVideo ? QUrl::fromLocalFile(movie).toString(QUrl::FullyEncoded) : QString())
         + QStringLiteral(
             "Timer{id:bsiBootLoadWatchdog;interval:5000;repeat:false;running:%1.status===Loader.Loading;"
             "onTriggered:{if(%1.status===Loader.Loading&&!%1.item){console.warn(\"External boot QML timed out; using native splash\");"
@@ -1452,7 +1568,7 @@ Result patch(const QString &exePath, int holdMs, const QString &requestedMode, c
     }
     QtResources::clearPlayerQmlCache(exePath);
     const QString modeMessage = withVideo
-        ? QStringLiteral("Custom HTML boot screen installed in Assets/BootScreen.html. Video: %1.%2")
+        ? QStringLiteral("Custom video boot installed: %1 plays fullscreen with no ring, logo or message on top.%2")
               .arg(QDir::toNativeSeparators(movie), QFileInfo::exists(movie) ? QString() : QStringLiteral(" Copy Promo.mp4 into Assets before starting."))
         : QStringLiteral("Built-in %1 HTML boot animation installed in Assets/BootScreen.html.")
               .arg(mode.left(1).toUpper() + mode.mid(1));

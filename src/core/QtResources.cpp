@@ -105,12 +105,12 @@ bool overlaps(qint64 start, qint64 end, const QPair<qint64, qint64> &range)
 }
 
 QString unitString(const QByteArray &data, qsizetype pos, quint32 size, quint32 table,
-                   quint32 index, int header)
+                   quint32 index, int header, qint64 unitFloor = 248)
 {
     if (quint64(table) + (quint64(index) + 1) * 4 > size)
         return {};
     const quint32 str = le32(data, pos + table + index * 4);
-    if (str < 248 || quint64(str) + header > size)
+    if (quint64(str) < quint64(unitFloor) || quint64(str) + quint64(header) > size)
         return {};
     const quint32 len = le32(data, pos + str + (header == 24 ? 4 : 0));
     if (len == 0 || len > 4096 || quint64(str) + header + quint64(len) * 2 > size)
@@ -180,6 +180,44 @@ QStringList unitNeedles(const QStringList &sourceNames, const QStringList &ident
     return needles;
 }
 
+// QV4 compiled-unit on-disk layouts. Qt 6.12 (QV4_DATA_STRUCTURE_VERSION 0x4f)
+// inserted a 16-byte sourceChecksum at offset +28 for content-hash cache
+// validation and removed qtVersion (the 4 bytes at +12 became reserved/zero),
+// shifting every later field by 16. unitSize stays at +24 in all layouts.
+//   Qt 5          : version <  0x4f, qtVersion at +12 (major<<16 | minor),
+//                   count/table/source at +112/+116/+236, 4-byte string prefix,
+//                   strings carry a 4-byte size field ahead of the UTF-16 data.
+//   Qt 6 (<=0x4e) : same offsets as Qt 5, 4-byte string header.
+//   Qt 6.12+      : version >= 0x4f, reserved at +12, count/table/source at
+//                   +80/+84/+204, 4-byte string header, smallest header 216.
+struct UnitLayout
+{
+    qint64 minSize = 248;
+    quint32 countOff = 112, tableOff = 116, sourceOff = 236;
+    int header = 4; // string size-field prefix width (24 marks the Qt 5 variant)
+};
+
+UnitLayout unitLayoutOf(const QByteArray &data, qsizetype pos)
+{
+    UnitLayout layout;
+    const quint32 version = le32(data, pos + 8);
+    if (version >= 0x4f)
+        return { 216, 80, 84, 204, 4 };
+    const quint32 qt = le32(data, pos + 12);
+    if (qt >> 16 == 5)
+        layout.header = 24;
+    return layout;
+}
+
+bool unitLayoutPlausible(const QByteArray &data, qsizetype pos, const UnitLayout &layout)
+{
+    const quint32 version = le32(data, pos + 8);
+    if (version >= 0x4f)
+        return true; // reserved qtVersion slot is not checked; version is the authority
+    const quint32 qtMajor = le32(data, pos + 12) >> 16;
+    return qtMajor == 5 || qtMajor == 6;
+}
+
 QList<qsizetype> matchingUnitOffsets(const QByteArray &data, const QStringList &sourceNames,
                                      const QStringList &identifiers, bool exact = false)
 {
@@ -187,22 +225,25 @@ QList<qsizetype> matchingUnitOffsets(const QByteArray &data, const QStringList &
     QList<qsizetype> matches;
     const QByteArray magic("qv4cdata", 8);
     for (qsizetype pos = data.indexOf(magic); pos >= 0; pos = data.indexOf(magic, pos + 8)) {
-        if (!inRange(data, pos, 248))
+        if (!inRange(data, pos, 12))
+            continue;
+        const UnitLayout layout = unitLayoutOf(data, pos);
+        if (!inRange(data, pos, quint64(layout.minSize)) || !unitLayoutPlausible(data, pos, layout))
             continue;
         const quint32 size = le32(data, pos + 24);
-        const quint32 qt = le32(data, pos + 12);
-        if (size < 248 || !inRange(data, pos, size) || (qt >> 16 != 5 && qt >> 16 != 6))
+        if (quint64(size) < quint64(layout.minSize) || !inRange(data, pos, size))
             continue;
-        const quint32 count = le32(data, pos + 112);
-        const quint32 table = le32(data, pos + 116);
-        const quint32 source = le32(data, pos + 236);
-        if (table < 248 || quint64(table) + quint64(count) * 4 > size)
+        const quint32 count = le32(data, pos + layout.countOff);
+        const quint32 table = le32(data, pos + layout.tableOff);
+        const quint32 source = le32(data, pos + layout.sourceOff);
+        if (quint64(table) < quint64(layout.minSize) || quint64(table) + quint64(count) * 4 > size)
             continue;
-        const int header = qt >> 16 == 5 ? 24 : 4;
+        const int header = layout.header;
+        const qint64 unitFloor = layout.minSize;
         bool match = false;
         bool hasSource = false;
         if (source < count) {
-            QString path = unitString(data, pos, size, table, source, header);
+            QString path = unitString(data, pos, size, table, source, header, unitFloor);
             path.replace(QLatin1Char('\\'), QLatin1Char('/'));
             hasSource = !path.isEmpty();
             const QString file = path.section(QLatin1Char('/'), -1);
@@ -219,13 +260,13 @@ QList<qsizetype> matchingUnitOffsets(const QByteArray &data, const QStringList &
         // a bounded table of distinctive QML identifiers or visible strings.
         if (exact && !match && !hasSource && !identifiers.isEmpty() && count < 4096) {
             QSet<QString> strings;
-            for (quint32 i=0;i<count;++i) strings.insert(unitString(data,pos,size,table,i,header));
+            for (quint32 i=0;i<count;++i) strings.insert(unitString(data,pos,size,table,i,header,unitFloor));
             match = true;
             for (const auto &id : identifiers) if (!strings.contains(id)) match = false;
         }
         if (!exact && !match && !needles.isEmpty() && count > 0 && count < 4096) {
             for (quint32 i = 0; i < count && !match; ++i) {
-                const QString value = unitString(data, pos, size, table, i, header);
+                const QString value = unitString(data, pos, size, table, i, header, unitFloor);
                 if (value.isEmpty())
                     continue;
                 for (const QString &needle : needles) {
@@ -786,7 +827,7 @@ int clearSourceQmlCache(const QString &exePath, const QStringList &sourceNames,
             if (info.isSymLink() || info.isJunction()) continue;
             if (info.isDir()) { visit(filePath, depth + 1); continue; }
             if (!info.isFile() || !extensions.contains(info.suffix().toLower())
-                || info.size() < 248 || info.size() > 32LL * 1024 * 1024) continue;
+                || info.size() < 216 || info.size() > 32LL * 1024 * 1024) continue;
             QFile file(filePath);
             if (!file.open(QIODevice::ReadOnly)) continue;
             auto unit = file.readAll();

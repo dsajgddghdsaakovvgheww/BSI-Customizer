@@ -66,8 +66,8 @@ Item {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    ActionButton { text: page.previewPlaying ? qsTr("Pause preview") : qsTr("Play preview"); onClicked: page.previewPlaying = !page.previewPlaying }
-                    ActionButton { text: qsTr("Load logo"); enabled: !backend.busy; onClicked: page.refreshBootLogo() }
+                    ActionButton { visible: page.bootMode !== "video"; text: page.previewPlaying ? qsTr("Pause preview") : qsTr("Play preview"); onClicked: page.previewPlaying = !page.previewPlaying }
+                    ActionButton { visible: page.bootMode !== "video"; text: qsTr("Load logo"); enabled: !backend.busy; onClicked: page.refreshBootLogo() }
                     Text { text: qsTr("Boot style"); color: Theme.text; font.weight: Font.DemiBold }
                     StudioComboBox {
                         id: bootStyle
@@ -99,6 +99,7 @@ Item {
                     border.color: "#23405E"
                     Rectangle {
                         id: previewAura
+                        visible: page.bootMode !== "video"
                         width: 174; height: 174; radius: 87
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.verticalCenter: parent.verticalCenter
@@ -108,6 +109,7 @@ Item {
                     }
                     Rectangle {
                         id: previewRingTrack
+                        visible: page.bootMode !== "video"
                         width: 112; height: 112; radius: 56
                         anchors.centerIn: previewAura
                         color: "transparent"; border.width: 1
@@ -131,6 +133,7 @@ Item {
                     }
                     Canvas {
                         id: previewLoadingRing
+                        visible: page.bootMode !== "video"
                         objectName: "bsiLoadingRing"
                         width: previewRingTrack.width; height: width
                         anchors.centerIn: previewRingTrack
@@ -147,7 +150,7 @@ Item {
                         RotationAnimation on rotation { from: 0; to: 360; duration: page.bootMode === "orbit" ? 4300 : page.bootMode === "pulse" ? 3600 : 3100; running: page.visible && page.previewPlaying && !Theme.reduceMotion; loops: Animation.Infinite; easing.type: Easing.Linear }
                     }
                     Rectangle {
-                        visible: page.bootLogoUrl.length === 0
+                        visible: page.bootMode !== "video" && page.bootLogoUrl.length === 0
                         width: 58; height: 58; radius: 16
                         anchors.centerIn: previewRingTrack
                         rotation: 45
@@ -155,7 +158,7 @@ Item {
                         Text { anchors.centerIn: parent; rotation: -45; text: "BS"; color: "#D9F4FF"; font.pixelSize: 22; font.bold: true }
                     }
                     Image {
-                        visible: page.bootLogoUrl.length > 0
+                        visible: page.bootMode !== "video" && page.bootLogoUrl.length > 0
                         anchors.centerIn: previewRingTrack
                         width: 72; height: 72
                         source: page.bootLogoUrl
@@ -164,12 +167,42 @@ Item {
                         SequentialAnimation on scale { running: page.visible && page.previewPlaying && !Theme.reduceMotion; loops: Animation.Infinite; NumberAnimation { to: 1.018; duration: 2300; easing.type: Easing.InOutSine } NumberAnimation { to: 1.0; duration: 2300; easing.type: Easing.InOutSine } }
                     }
                     Text {
+                        visible: page.bootMode !== "video"
                         anchors.horizontalCenter: parent.horizontalCenter
                         anchors.bottom: parent.bottom; anchors.bottomMargin: 15
                         text: bootStartupText.text.trim().length ? bootStartupText.text : qsTr("Emulator is starting…")
                         textFormat: Text.PlainText
                         width: parent.width - 20; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
                         color: "#C7D9E6"; font.pixelSize: 11; font.letterSpacing: 0.5
+                    }
+                    Item {
+                        visible: page.bootMode === "video"
+                        anchors.fill: parent
+                        Rectangle {
+                            id: videoTile
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenterOffset: -12
+                            width: 158; height: 90; radius: 10
+                            color: "#04070C"
+                            border.color: "#2E4A63"
+                            border.width: 1
+                            Text {
+                                anchors.centerIn: parent
+                                text: "▶"
+                                color: "#B9EEFF"
+                                font.pixelSize: 30
+                            }
+                        }
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.top: videoTile.bottom
+                            anchors.topMargin: 14
+                            text: qsTr("Promo.mp4 · fullscreen — no overlay")
+                            color: Theme.textDim
+                            font.pixelSize: 11
+                            font.letterSpacing: 0.5
+                        }
                     }
                 }
                 Text {
@@ -178,14 +211,14 @@ Item {
                     wrapMode: Text.Wrap
                     color: Theme.textDim
                     font.pixelSize: 12
-                    text: qsTr("The selected MP4 is copied to Assets/Promo.mp4. The boot page is written to Assets/BootScreen.html and loaded by HD-Player through WebEngine; that page overlays the emulator's own logo, glowing ring, and your startup message. An existing video is preserved as Promo.mp4.bak.")
+                    text: qsTr("The selected MP4 is copied to Assets/Promo.mp4 and the boot page (Assets/BootScreen.html) plays it fullscreen — no ring, logo, glow or startup text is drawn on top of your video. Your startup message appears only if the video cannot play, and if WebEngine is missing the player tries Qt Multimedia before falling back to a dark splash. The original executable is backed up and an existing video is preserved as Promo.mp4.bak.")
                 }
                 Text {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     color: Theme.textDim
                     font.pixelSize: 12
-                    text: qsTr("The selected style writes the boot screen to Assets/BootScreen.html; the player boot page loads that HTML from disk. It shows the player's own logo, a softly glowing outer ring, and your startup message, with no BSI attribution. Native Android startup handoff and ads remain intact. The patcher validates the boot layout, refreshes QML caches, and keeps the original executable backup. Close BlueStacks before applying.")
+                    text: qsTr("Built-in styles write the boot screen to Assets/BootScreen.html; the player boot page loads that HTML from disk. It shows the player's own logo, a softly glowing outer ring, and your startup message, with no BSI attribution. Native Android startup handoff and ads remain intact. The patcher validates the boot layout, refreshes QML caches, and keeps the original executable backup. Close BlueStacks before applying.")
                 }
 
                 RowLayout {

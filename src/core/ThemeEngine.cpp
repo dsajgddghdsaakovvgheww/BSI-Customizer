@@ -2172,7 +2172,7 @@ QString ThemeEngine::probeReport(const QString &exePath)
     auto line = [&out](const QString &s = QString()) {
         for (const QChar c : s) {
             if ((c.unicode() < 32 && c != QLatin1Char('\n') && c != QLatin1Char('\t')) || c.unicode() == 127)
-                out += QStringLiteral("\\x%1").arg(c.unicode(), 2, 16, QLatin1Char('0'));
+                out += QStringLiteral("\\x%1").arg(static_cast<int>(c.unicode()), 2, 16, QLatin1Char('0'));
             else out += c;
         }
         out += QLatin1Char('\n');

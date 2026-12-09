@@ -2190,8 +2190,19 @@ int runPatchRegressionTests()
             // rcc's old timestamp must still show the cached palette.
             const auto stale = fixture(version, QStringLiteral("#aa0033"));
             write(path, stale.bytes);
-            check(loadInQt(path, stale, cache, QStringLiteral("#112233")),
-                  "reproduce stale colors after a source-only patch following a launch");
+            // Qt >= 6.12 (QV4_DATA_STRUCTURE_VERSION 0x4f) writes runtime disk caches in
+            // content-hash mode (sourceTimeStamp = -1, sourceChecksum = hash of the QML
+            // source), so a source-only patch can never be served stale colors: the cache
+            // is invalid by construction and Qt recompiles. Older Qt validated the cache
+            // by time stamp, which is what the stale-palette reproduction below needs.
+            const quint32 cacheUnitVersion = diskUnit.size() >= 12 ? le32(diskUnit, 8) : 0;
+            if (cacheUnitVersion >= 0x4f) {
+                check(loadInQt(path, stale, cache, QStringLiteral("#aa0033")),
+                      "a source-only patch invalidates the runtime disk cache (content-hash validation)");
+            } else {
+                check(loadInQt(path, stale, cache, QStringLiteral("#112233")),
+                      "reproduce stale colors after a source-only patch following a launch");
+            }
             write(path, f.bytes);
         }
         for (const auto &color : { QStringLiteral("#fa3401"), QStringLiteral("#4cbbed") }) {
@@ -5561,14 +5572,17 @@ Window {
               "custom mode installs the selected MP4 and preserves the previous startup video");
         check(customHelper.contains("QtWebEngine")
                   && customHelper.contains("Qt.resolvedUrl(\"BootScreen.html\")")
-                  && customHtml.contains(selectedIcon.toUtf8())
-                  && customHtml.contains("class=\"ring-track\"")
-                  && customHtml.contains("Emulator is starting…")
-                  && customHtml.contains("src=\"Promo.mp4\"")
+                  && customHelper.contains("videoUnavailable")
                   && customHtml.contains("<video")
+                  && customHtml.contains("id=\"boot-video\"")
+                  && customHtml.contains("src=\"Promo.mp4\"")
+                  && !customHtml.contains("ring-track")
+                  && !customHtml.contains("<img")
+                  && !customHtml.contains("data:image/")
+                  && !customHtml.contains("class=\"aura\"")
                   && !customHtml.contains("BSI  /  STARTUP")
                   && !customHtml.contains("CUSTOMIZER"),
-              "custom mode loads its HTML boot page with the logo, glowing ring, status, and selected MP4 backdrop");
+              "custom mode loads a video-only HTML page that plays Promo.mp4 fullscreen with no ring, logo or glow overlay");
         check(read(customPath + QStringLiteral(".bak")) == image,
               "custom mode preserves the complete original executable backup");
         const auto customToOrbit = BootVideoPatcher::patch(customPath, 2800, QStringLiteral("orbit"));
@@ -6745,10 +6759,10 @@ Window {
                   && read(QDir(customAssets).filePath(QStringLiteral("Promo.mp4.bak"))) == previousVideo,
               "custom boot installs a bounded synthetic MP4 and preserves the prior video on this real HD-Player copy");
         check(customHelper.contains("QtWebEngine") && customHelper.contains("BootScreen.html")
-                  && customHtml.contains("data:image/") && customHtml.contains("ring-track")
-                  && customHtml.contains("Emulator is starting…") && customHtml.contains("Promo.mp4")
+                  && customHtml.contains("<video") && customHtml.contains("Promo.mp4")
+                  && !customHtml.contains("ring-track") && !customHtml.contains("data:image/")
                   && !customHtml.contains("BSI  /  STARTUP") && !customHtml.contains("CUSTOMIZER"),
-              "custom boot uses the real emulator logo and requested loading UI in its standalone HTML page with the selected video");
+              "custom boot plays the selected video fullscreen in a standalone HTML page with no overlay on this real HD-Player copy");
         check(read(customPath + QStringLiteral(".bak")) == original,
               "custom boot preserves the complete original of this HD-Player version");
         check(read(input) == original, "the supplied HD-Player reference remains byte-for-byte untouched");

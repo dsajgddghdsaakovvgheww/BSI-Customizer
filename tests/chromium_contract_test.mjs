@@ -144,6 +144,15 @@ assert.ok(read('src/qml/pages/BootVideoPage.qml').includes('Install Aurora Glow 
 assert.ok(bootPatcher.includes('sourceInfo.size() > maxVideoBytes') && bootPatcher.includes('sourceInfo.isSymLink()') && bootPatcher.includes('readBounded(source, maxVideoBytes'), 'Custom boot video path is size-bounded and refuses linked or oversized input files');
 assert.ok(bootPatcher.includes('rollbackVideo') && bootPatcher.includes('rollbackHelper') && bootPatcher.includes('samePath(videoPath, movie)'), 'Boot asset changes roll back on patch failure and avoid copying the target onto itself');
 assert.ok(bootPatcher.includes('requested %1 ms hold was not applied') && bootPatcher.includes('No extra boot hold was requested'), 'Boot result accurately distinguishes an unsupported requested hold from opting out');
+const htmlTemplates = bootPatcher.match(/R"HTML\([\s\S]*?\)HTML"/g) || [];
+const videoBootPage = htmlTemplates.find(t => t.includes('id="boot-video"'));
+const builtinBootPage = htmlTemplates.find(t => t.includes('class="ring-track"'));
+assert.ok(videoBootPage && builtinBootPage && videoBootPage !== builtinBootPage, 'Boot patcher ships a dedicated video-only page for Custom MP4 mode alongside the built-in themed page');
+assert.ok(videoBootPage.includes('src="Promo.mp4"') && videoBootPage.includes('autoplay') && !videoBootPage.includes('ring-track') && !videoBootPage.includes('<img') && !videoBootPage.includes('__BSI_LOGO_ELEMENT__') && !videoBootPage.includes('__BSI_BOOT_THEME__'), 'Custom MP4 boot page plays Promo.mp4 fullscreen with no ring, logo or startup overlay');
+assert.ok(videoBootPage.includes('id="boot-video-note"') && videoBootPage.includes('__BSI_STARTUP_TEXT__'), 'Custom MP4 boot page only reveals the startup message when the video cannot play');
+assert.ok(builtinBootPage.includes('class="boot theme-__BSI_BOOT_THEME__"') && builtinBootPage.includes('__BSI_LOGO_ELEMENT__'), 'built-in boot page keeps the themed logo and glowing ring layout');
+assert.ok(bootPatcher.includes('bsiVideoOnlyNote') && bootPatcher.includes('property bool videoUnavailable: false'), 'the boot wrapper hides the native startup splash in video mode and shows the startup text only when no Qt video runtime is available');
+assert.ok(bootPatcher.includes('nativeFallbackComponent(logoUrl, theme, startupText, withVideo,'), 'the inline native fallback receives video mode and switches to a dark video-only splash');
 assert.ok(read('src/chromium/WebBridge.cpp').includes('role == QLatin1String("boot-video")') && read('src/chromium/ChromiumMain.qml').includes('MP4 video (*.mp4)'), 'Chromium uses the authenticated native file dialog for MP4 selection');
 console.log('PASS: Chromium shell, Resources, Player Interface, Root image manager and boot styles carry the UX improvements.');
 
