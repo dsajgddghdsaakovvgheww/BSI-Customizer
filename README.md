@@ -600,10 +600,13 @@ The boot patch writes a self-contained `Assets/BootScreen.html` page and a small
 `Assets/BootVideo.qml` loader. It opens the HTML page through Qt WebEngine when
 that module is available; older player builds without WebEngine keep the same
 logo, glowing ring, and **“Emulator is starting…”** status using a native QtQuick
-fallback. No BSI/customizer credit is added. In Custom MP4 mode, the HTML page
-plays `Assets/Promo.mp4` silently behind the overlay; if WebEngine is absent,
-the loader tries the player's Qt Multimedia module before falling back to the
-static startup animation. The selected video is copied there and an existing
+fallback. No BSI/customizer credit is added. In Custom MP4 mode the boot page
+plays `Assets/Promo.mp4` **fullscreen with nothing drawn on top of it** — no
+ring, logo, glow or startup text over your video. The startup message is only
+revealed if the video cannot start playing at all; the built-in overlay is never
+painted over the video. If WebEngine is absent, the loader tries the player's
+Qt Multimedia module to play the video and otherwise falls back to a dark splash
+with the startup message. The selected video is copied there and an existing
 video is preserved as `Promo.mp4.bak`. An existing HTML page is preserved as
 `BootScreen.html.bak`. Both files are written atomically; if the EXE write fails,
 previous contents are restored. The patch does not install Qt modules or codecs.
@@ -611,8 +614,9 @@ Close all emulator instances before patching.
 
 Use **Startup message** to replace “Emulator is starting…” with your own text
 (for example, “Evoria is booting…”). Leave it blank to use the default. The
-message is plain text, limited to 120 characters, and applies to every boot
-style and its native fallback. Apply the boot patch to save the change; boot
+message is plain text, limited to 120 characters, and applies to the built-in
+boot styles, their native fallbacks, and the error-only note shown in Custom MP4
+mode when the video cannot play. Apply the boot patch to save the change; boot
 profiles currently save the hold duration only.
 
 **Boot hold after ready** defaults to 3000 ms (0–15000); zero restores immediate
@@ -1023,6 +1027,19 @@ Run the built executable with `--selftest`. On Windows with the Visual Studio ge
 $env:QT_QPA_PLATFORM = "offscreen"
 Start-Process build/Release/BSI-Customizer.exe -ArgumentList '--selftest' -Wait
 ```
+
+On Linux the same build and headless self-test are one command:
+
+```sh
+CMAKE_PREFIX_PATH=/path/to/Qt/6.8.3/gcc_64 scripts/linux-build-and-selftest.sh
+```
+
+It configures a `build-linux` directory, builds with the system compiler and
+runs `--selftest` under the offscreen QPA platform; no display, player EXE or
+network is needed. GitHub CI runs the identical job on Ubuntu through the
+**Linux build & self-test** workflow, which also exercises the pre-6.9 QV4
+compiled-unit layout that the cache scanner, the About-page invalidator and the
+regression driver keep for the Qt 6.8.3 target.
 
 The self-test covers resource detection/relocation, actual Qt QML loading in separate processes with disk caching enabled, repeated patch–launch cycles, embedded cache invalidation, palette parsing, and both FPS DLLs with MSVC/MinGW export names. On Windows x64 it executes controlled setter fixtures to verify that only 240 FPS is replaced while 60 FPS and other values (including NaN) pass unchanged. It also tests multiple compiler prologue styles, instruction boundaries, observable RIP-relative relocation, verified entry thunks, partial-patch recovery, legacy upgrades, repatching and exact restoration. Windows CI requires successful patch/repatch/restore checks on real **Qt 5.15.2** and **Qt 6.8.3** DLL copies, as well as the full Qt5/Qt6 × MSVC/MinGW fixture matrix. Neither modified DLL is loaded, and both originals remain untouched. No installed BlueStacks instance is exercised. GitHub CI runs the Windows build and self-test on pull requests.
 
