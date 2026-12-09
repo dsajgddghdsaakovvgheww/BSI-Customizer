@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, arena/3b52440a-bsi-customizer]
 
 permissions:
   contents: read
@@ -27,7 +27,7 @@ env:
 
 jobs:
   build-and-selftest:
-    name: Build & self-test (Ubuntu 24.04, Qt ${{ env.QT_VERSION }})
+    name: Build & self-test (Ubuntu 24.04, Qt 6.8.3)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
