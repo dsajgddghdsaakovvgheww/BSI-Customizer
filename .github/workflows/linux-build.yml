@@ -57,7 +57,12 @@ jobs:
           # part of the base archive, so request it explicitly.
           aqt install-qt --outputdir "$RUNNER_TEMP/Qt" linux desktop 6.8.3 "$arch" \
             --modules qtmultimedia 2>&1 | tee "$RUNNER_TEMP/qt-install.log"
-          echo "QT_ROOT_DIR=$RUNNER_TEMP/Qt/6.8.3/$arch" >> "$GITHUB_ENV"
+          config="$(find "$RUNNER_TEMP/Qt" -name Qt6Config.cmake -path '*/lib/cmake/Qt6/*' | head -n1)"
+          if [ -z "$config" ]; then
+            echo "::error::Qt install finished but no Qt6Config.cmake was found under $RUNNER_TEMP/Qt"
+            exit 1
+          fi
+          echo "QT_ROOT_DIR=${config%/lib/cmake/Qt6/Qt6Config.cmake}" >> "$GITHUB_ENV"
 
       - name: Install build and runtime dependencies
         run: |
@@ -74,7 +79,9 @@ jobs:
           if ! cmake -S . -B build -G Ninja \
                -DCMAKE_BUILD_TYPE=Release \
                -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" 2>&1 | tee "$RUNNER_TEMP/configure.log"; then
-            tail -n 60 "$RUNNER_TEMP/configure.log" | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0} END {print ""}' > "$RUNNER_TEMP/notice"
+            { echo "QT_ROOT_DIR=$QT_ROOT_DIR"; ls "$RUNNER_TEMP/Qt" || true; \
+              find "$RUNNER_TEMP/Qt" -maxdepth 3 -name Qt6Config.cmake || true; \
+              tail -n 60 "$RUNNER_TEMP/configure.log"; } | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0} END {print ""}' > "$RUNNER_TEMP/notice"
             printf '::error::Configure failed:%s\n' "$(cat "$RUNNER_TEMP/notice")"
             exit 1
           fi
