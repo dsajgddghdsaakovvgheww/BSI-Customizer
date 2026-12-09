@@ -79,13 +79,12 @@ jobs:
           if ! cmake -S . -B build -G Ninja \
                -DCMAKE_BUILD_TYPE=Release \
                -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
-               -DQT_DEBUG_FIND_PACKAGE=ON 2>&1 | tee "$RUNNER_TEMP/configure.log"; then
-            { echo "QT_ROOT_DIR=$QT_ROOT_DIR"; ls "$RUNNER_TEMP/Qt" || true; \
-              find "$RUNNER_TEMP/Qt" -maxdepth 3 -name Qt6Config.cmake || true; \
-              grep -n -A6 -B6 "Qt6Gui" "$RUNNER_TEMP/configure.log" | tail -n 120 || true; \
-              echo "---- Qt6GuiConfig.cmake ----"; \
-              sed -n '1,60p' "$QT_ROOT_DIR/lib/cmake/Qt6Gui/Qt6GuiConfig.cmake" || true; \
-              tail -n 60 "$RUNNER_TEMP/configure.log"; } | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0} END {print ""}' > "$RUNNER_TEMP/notice"
+               2>&1 | tee "$RUNNER_TEMP/configure.log"; then
+            { echo "QT_ROOT_DIR=$QT_ROOT_DIR"; \
+              echo "---- Qt6GuiDependencies.cmake ----"; \
+              cat "$QT_ROOT_DIR/lib/cmake/Qt6Gui/Qt6GuiDependencies.cmake" 2>/dev/null || true; \
+              echo "---- configure diagnosis ----"; \
+              grep -n -B2 -A6 -E "NOT_FOUND_MESSAGE|Failed to find required Qt component|Could NOT find" "$RUNNER_TEMP/configure.log" | head -n 80 || true; } | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0} END {print ""}' > "$RUNNER_TEMP/notice"
             printf '::error::Configure failed:%s\n' "$(cat "$RUNNER_TEMP/notice")"
             exit 1
           fi
