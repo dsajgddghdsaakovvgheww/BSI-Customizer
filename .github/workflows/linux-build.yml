@@ -34,6 +34,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      # Ubuntu 24.04's system Python is externally managed (PEP 668), which
+      # makes install-qt-action's pip call fail before Qt is downloaded.
+      # Give it a toolchain Python that accepts ordinary pip installs.
+      - name: Set up Python for the Qt installer
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
       - name: Install Qt
         uses: jurplel/install-qt-action@v4.3.1
         with:
