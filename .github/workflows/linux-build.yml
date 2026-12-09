@@ -69,7 +69,10 @@ jobs:
           sudo apt-get update
           # ffmpeg supplies the libavcodec/libavformat/libavutil sonames that
           # QtMultimedia's Linux binary links against at run time.
-          sudo apt-get install -y ninja-build libgl1 libegl1 libxkbcommon0 libdbus-1-3 ffmpeg
+          # libgl/libglx/libopengl/libvulkan development files satisfy the
+          # WrapOpenGL and WrapVulkanHeaders checks in Qt 6.8's Gui package.
+          sudo apt-get install -y ninja-build libgl1 libegl1 libxkbcommon0 libdbus-1-3 ffmpeg \
+            libgl-dev libglx-dev libopengl-dev libvulkan-dev
 
       # Failed-job logs live in blob storage this account cannot read, so each
       # step copies the tail of its own log into an annotation.
