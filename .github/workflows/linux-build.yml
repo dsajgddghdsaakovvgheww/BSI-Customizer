@@ -66,26 +66,45 @@ jobs:
           # QtMultimedia's Linux binary links against at run time.
           sudo apt-get install -y ninja-build libgl1 libegl1 libxkbcommon0 libdbus-1-3 ffmpeg
 
+      # Failed-job logs live in blob storage this account cannot read, so each
+      # step copies the tail of its own log into an annotation.
       - name: Configure
         run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
+          set -o pipefail
+          if ! cmake -S . -B build -G Ninja \
+               -DCMAKE_BUILD_TYPE=Release \
+               -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" 2>&1 | tee "$RUNNER_TEMP/configure.log"; then
+            tail -n 60 "$RUNNER_TEMP/configure.log" | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0} END {print ""}' > "$RUNNER_TEMP/notice"
+            printf '::error::Configure failed:%s\n' "$(cat "$RUNNER_TEMP/notice")"
+            exit 1
+          fi
 
       - name: Build
-        run: cmake --build build --parallel
+        run: |
+          set -o pipefail
+          if ! cmake --build build --parallel 2>&1 | tee "$RUNNER_TEMP/build.log"; then
+            tail -n 60 "$RUNNER_TEMP/build.log" | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0} END {print ""}' > "$RUNNER_TEMP/notice"
+            printf '::error::Build failed:%s\n' "$(cat "$RUNNER_TEMP/notice")"
+            exit 1
+          fi
 
       - name: Run the built-in self-test
         run: |
           set -o pipefail
           mkdir -p selftest-home
           cd selftest-home
+          status=0
           QT_QPA_PLATFORM=offscreen \
           QSG_RHI_BACKEND=software \
           QML_IMPORT_PATH="$QT_ROOT_DIR/qml" \
           QML2_IMPORT_PATH="$QT_ROOT_DIR/qml" \
           BSI_NO_UPDATER=1 \
-          "$GITHUB_WORKSPACE/build/BSI-Customizer" --selftest 2>&1 | tee "$GITHUB_WORKSPACE/selftest.log"
+          "$GITHUB_WORKSPACE/build/BSI-Customizer" --selftest 2>&1 | tee "$GITHUB_WORKSPACE/selftest.log" || status=$?
+          if [ "$status" -ne 0 ]; then
+            tail -n 60 "$GITHUB_WORKSPACE/selftest.log" | sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk '{printf "%s%%0A", $0} END {print ""}' > "$RUNNER_TEMP/notice"
+            printf '::error::Self-test failed with exit %s:%s\n' "$status" "$(cat "$RUNNER_TEMP/notice")"
+            exit "$status"
+          fi
 
       - name: Upload installer and self-test logs
         if: always()
@@ -95,4 +114,6 @@ jobs:
           path: |
             selftest.log
             ${{ runner.temp }}/qt-install.log
+            ${{ runner.temp }}/configure.log
+            ${{ runner.temp }}/build.log
           if-no-files-found: ignore
