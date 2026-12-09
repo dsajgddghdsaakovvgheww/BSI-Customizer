@@ -42,17 +42,22 @@ jobs:
         with:
           python-version: '3.11'
 
+      # Qt is installed with aqtinstall directly instead of an action wrapper:
+      # its output stays in the step log and in an artifact, which matters
+      # because this account cannot read failed-job logs from blob storage.
+      - name: Install aqtinstall
+        run: python -m pip install --disable-pip-version-check aqtinstall
+
       - name: Install Qt
-        uses: jurplel/install-qt-action@v4.3.1
-        with:
-          version: ${{ env.QT_VERSION }}
-          host: linux
-          target: desktop
-          arch: gcc_64
-          # QtMultimedia is imported by the app's Workspace QML and is not part
-          # of the base archive, so request it explicitly.
-          modules: qtmultimedia
-          cache: true
+        run: |
+          set -euo pipefail
+          arch="$(python -m aqt list-qt linux desktop --arch 6.8.3 | head -n1)"
+          echo "Qt Linux desktop architecture: $arch"
+          # QtMultimedia is imported by the app's Workspace QML and is not
+          # part of the base archive, so request it explicitly.
+          python -m aqt install-qt "$RUNNER_TEMP/Qt" linux desktop 6.8.3 "$arch" \
+            --modules qtmultimedia 2>&1 | tee "$RUNNER_TEMP/qt-install.log"
+          echo "QT_ROOT_DIR=$RUNNER_TEMP/Qt/6.8.3/$arch" >> "$GITHUB_ENV"
 
       - name: Install build and runtime dependencies
         run: |
@@ -82,10 +87,12 @@ jobs:
           BSI_NO_UPDATER=1 \
           "$GITHUB_WORKSPACE/build/BSI-Customizer" --selftest 2>&1 | tee "$GITHUB_WORKSPACE/selftest.log"
 
-      - name: Upload self-test log
+      - name: Upload installer and self-test logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: linux-selftest-${{ github.run_id }}
-          path: selftest.log
+          path: |
+            selftest.log
+            ${{ runner.temp }}/qt-install.log
           if-no-files-found: ignore
