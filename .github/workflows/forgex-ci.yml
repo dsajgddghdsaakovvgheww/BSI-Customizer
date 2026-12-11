@@ -44,7 +44,14 @@ jobs:
         run: dotnet build frontend/ForgeX/ForgeX.csproj -c Release --no-restore
 
       - name: Engine self-tests
-        run: dotnet run --project frontend/ForgeX.Tests/ForgeX.Tests.csproj -c Release
+        run: |
+          dotnet run --project frontend/ForgeX.Tests/ForgeX.Tests.csproj -c Release 2>&1 | Tee-Object -FilePath tests.log
+          $code = $LASTEXITCODE
+          Get-Content tests.log |
+            Where-Object { $_ -match 'FAIL|Unhandled exception|Exception:' } |
+            Select-Object -First 25 |
+            ForEach-Object { "::error::$_" }
+          if ($code -ne 0) { exit $code }
 
       - name: Publish
         run: dotnet publish frontend/ForgeX/ForgeX.csproj -c Release -o out/forge-x
