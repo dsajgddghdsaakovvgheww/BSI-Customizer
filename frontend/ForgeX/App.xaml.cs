@@ -33,7 +33,7 @@ public partial class App : Application
             var job = ArgAfter(e.Args, "--native-op") ?? "";
             var result = ArgAfter(e.Args, "--native-result")
                          ?? Path.Combine(Path.GetTempPath(), "forgex-native-result.json");
-            var code = Core.Patchers.NativeCli.Run(job, result);
+            var code = await Core.Patchers.NativeCli.RunAsync(job, result);
             Shutdown(code);
             return;
         }

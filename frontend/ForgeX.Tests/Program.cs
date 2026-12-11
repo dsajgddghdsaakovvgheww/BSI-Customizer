@@ -37,6 +37,12 @@ internal static class Program
         DebloatPlanFlips();
         HostsBlockEdits();
         IntegrityPatchEndToEnd();
+        AppearanceCatalogRoundTrip();
+        SkinEngineCompileAndValidate();
+        DllStartupImportSynthetic();
+        DllStartupTransaction();
+        CollectionStoreRoundTrip();
+        ThemeCatalogIncludesLight();
 
         Console.WriteLine(s_failed == 0 ? "ALL TESTS PASSED" : $"{s_failed} TEST(S) FAILED");
         return s_failed == 0 ? 0 : 1;
@@ -500,6 +506,292 @@ Item {
             try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    // ------------------------------------------------------- appearance catalog
+
+    private static void AppearanceCatalogRoundTrip()
+    {
+        const string theme = """
+        import QtQuick 2.15
+        QtObject {
+            id: root
+            property QtObject fonts: QtObject {
+                property font title: Qt.font({ "pixelSize": 18, "family": "Inter" })
+            }
+            property QtObject buttons: QtObject {
+                property QtObject sizes: QtObject {
+                    property QtObject primary: QtObject {
+                        property int height: 32
+                        property int radius: 8
+                        property int horizontalPadding: 12
+                    }
+                }
+            }
+            property QtObject sliders: QtObject {
+                property QtObject sizes: QtObject {
+                    property QtObject standard: QtObject {
+                        property int handleWidth: 16
+                    }
+                }
+            }
+        }
+        """;
+        var scan = AppearanceCatalog.Scan(theme, ":/UiThemeObject.qml");
+        Check("appearance scan ok", scan.Ok && scan.Ambiguous.Count == 0);
+        Check("appearance token count", scan.Tokens.Count == 5);
+        Check("appearance font token",
+            scan.Tokens.Any(t => t.Path == "root.fonts.title.pixelSize" && t.Value == 18));
+        Check("appearance button radius rule", scan.Tokens.Any(t =>
+            t.Path == "root.buttons.sizes.primary.radius" && t.Minimum == 0 && t.Maximum == 32));
+
+        var rewritten = AppearanceCatalog.Apply(theme, ":/UiThemeObject.qml",
+            new[] { ("root.buttons.sizes.primary.radius", 14), ("root.fonts.title.pixelSize", 20) }, out _);
+        Check("appearance apply ok", rewritten != null);
+        var after = rewritten == null ? null : AppearanceCatalog.Scan(rewritten, ":/UiThemeObject.qml");
+        Check("appearance readback", after is { Ok: true } &&
+            after.Tokens.Any(t => t.Path == "root.fonts.title.pixelSize" && t.Value == 20) &&
+            after.Tokens.Any(t => t.Path == "root.buttons.sizes.primary.radius" && t.Value == 14));
+        Check("appearance range refused", AppearanceCatalog.Apply(theme, "UiThemeObject.qml",
+            new[] { ("root.buttons.sizes.primary.radius", 33) }, out _) == null);
+        Check("appearance unknown refused", AppearanceCatalog.Apply(theme, "UiThemeObject.qml",
+            new[] { ("root.nope", 1) }, out _) == null);
+
+        const string plr = """
+        import QtQuick 2.15
+        ApplicationWindow {
+            id: root
+            property int pSidebarWidth: 298
+            property int pBorderWidth: 2
+            text: "pSidebarWidth: 9999"
+        }
+        """;
+        var pscan = AppearanceCatalog.Scan(plr, ":/plr.qml");
+        Check("appearance plr scan", pscan.Ok && pscan.Tokens.Count == 2 &&
+            pscan.Tokens.Any(t => t.Path == "root.pSidebarWidth" && t.Value == 298));
+        var plrText = AppearanceCatalog.Apply(plr, ":/plr.qml",
+            new[] { ("root.pSidebarWidth", 320) }, out _);
+        Check("appearance plr apply", plrText != null && plrText.Contains("pSidebarWidth: 320") &&
+            plrText.Contains("pSidebarWidth: 9999"));
+    }
+
+    // ----------------------------------------------------------- skin compiler
+
+    private static void SkinEngineCompileAndValidate()
+    {
+        var profile = new SkinProfile
+        {
+            Name = "Test pack", Base = "carbon", Accent = "#d8faec", Surface = "#101012",
+            Radius = 10, Height = 36, Padding = 14, Motion = "fade", Duration = 240, IconStyle = "line",
+        };
+        Check("skin validate", SkinEngine.Validate(profile).Ok);
+        var badRadius = profile.Clone();
+        badRadius.Radius = 64;
+        Check("skin bad radius refused", !SkinEngine.Validate(badRadius).Ok);
+        var badColor = profile.Clone();
+        badColor.Accent = "red";
+        Check("skin bad color refused", !SkinEngine.Validate(badColor).Ok);
+
+        const string uiButton = """
+        import QtQuick 2.15
+        Button {
+            id: iControl
+            property bool pSubText: false
+            property bool pExtraWidthAvailable: false
+            property Item gradientBorderComp: null
+            background: Rectangle {
+                radius: iControl.pSize.radius
+                color: iControl.pColorState.background
+            }
+            contentItem: Item {
+                Rectangle {
+                    radius: iControl.pSize.radius
+                    color: iControl.pColorState.background
+                }
+                Rectangle { radius: iControl.pSize.radius }
+            }
+        }
+        """;
+        var compiled = SkinEngine.Compile("UiButton.qml", uiButton, profile, out _);
+        Check("skin compile", compiled != null);
+        Check("skin compiled markers", compiled != null && compiled.Contains(SkinEngine.Begin) &&
+            compiled.Contains("bsiSkinRadius: 10") && compiled.Contains("radius: bsiSkinRadius") &&
+            compiled.Contains("Behavior on color"));
+        var tampered = uiButton.Replace("radius: iControl.pSize.radius", "radius: 4");
+        Check("skin shape mismatch refused", SkinEngine.Compile("UiButton.qml", tampered, profile, out _) == null);
+        Check("skin icon svg", SkinEngine.Icon("home", "line", "#ffffff").StartsWith("<svg"));
+        Check("skin icon unknown", SkinEngine.Icon("nope", "line", "#ffffff").Length == 0);
+        Check("skin glyph map", SkinEngine.GlyphFor("SidebarHome_hover.svg") == "home");
+
+        var goodSvg = Convert.ToBase64String(Encoding.UTF8.GetBytes("<svg><rect width='4' height='4'/></svg>"));
+        var scriptSvg = Convert.ToBase64String(Encoding.UTF8.GetBytes("<svg><script>alert(1)</script></svg>"));
+        var withSvg = profile.Clone();
+        withSvg.Icons.Add(new SkinIcon { Path = ":/icons/a.svg", Svg = goodSvg });
+        Check("skin stored svg valid", SkinEngine.Validate(withSvg).Ok);
+        var withScript = profile.Clone();
+        withScript.Icons.Add(new SkinIcon { Path = ":/icons/a.svg", Svg = scriptSvg });
+        Check("skin script svg refused", !SkinEngine.Validate(withScript).Ok);
+    }
+
+    // -------------------------------------------------------------- DLL startup
+
+    private static void DllStartupImportSynthetic()
+    {
+        var exe = SyntheticImage(dll: false);
+        var dll = SyntheticImage(dll: true);
+        var plan = DllStartupImport.Prepare(exe, dll, "zlag.dll", "zlag_init");
+        Check("dll import plan ok", plan.Ok && !plan.AlreadyApplied && plan.Output != null);
+        Check("dll import counts", plan.ImportsBefore == 0 && plan.ImportsAfter == 1);
+        var again = DllStartupImport.Prepare(plan.Output!, dll, "zlag.dll", "zlag_init");
+        Check("dll already applied", again.Ok && again.AlreadyApplied &&
+            again.Output!.AsSpan().SequenceEqual(plan.Output!));
+        Check("dll missing export refused",
+            !DllStartupImport.Prepare(exe, dll, "zlag.dll", "other_init").Ok);
+        Check("dll invalid name refused", !DllStartupImport.ValidName("../zlag.dll"));
+        Check("dll valid name", DllStartupImport.ValidName("zlag.dll"));
+    }
+
+    private static void DllStartupTransaction()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "forgex-dll-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var exePath = Path.Combine(dir, "HD-Player.exe");
+            var exe = SyntheticImage(dll: false);
+            File.WriteAllBytes(exePath, exe);
+            File.WriteAllBytes(Path.Combine(dir, "zlag.dll"), SyntheticImage(dll: true));
+
+            var inspect = DllStartupPatcher.Inspect(exePath, "zlag.dll");
+            Check("dll inspect ready", inspect.Ok && inspect.CanApply && !inspect.HasJournal &&
+                inspect.ImportsBefore == 0 && inspect.ImportsAfter == 1);
+            Check("dll apply needs ack", !DllStartupPatcher.Apply(exePath, "zlag.dll",
+                inspect.ExeSha256!, inspect.DllSha256!, false).Ok);
+            var applied = DllStartupPatcher.Apply(exePath, "zlag.dll",
+                inspect.ExeSha256!, inspect.DllSha256!, true);
+            Check("dll apply committed", applied.Ok && applied.Changed);
+            Check("dll journal and backup", File.Exists(exePath + ".bsi-startup-dll.json") &&
+                applied.Backup != null && File.Exists(applied.Backup));
+            Check("dll patched output hash", Sha(File.ReadAllBytes(exePath)) == inspect.OutputSha256);
+
+            var second = DllStartupPatcher.Inspect(exePath, "zlag.dll");
+            Check("dll inspect applied", second.Ok && second.AlreadyApplied && second.CanRestore &&
+                second.RecordState == "applied");
+
+            var restored = DllStartupPatcher.Restore(exePath);
+            Check("dll restore", restored.Ok && restored.Changed && restored.JournalArchived);
+            Check("dll restore bytes", File.ReadAllBytes(exePath).AsSpan().SequenceEqual(exe));
+            Check("dll journal archived", !File.Exists(exePath + ".bsi-startup-dll.json") &&
+                restored.Backup != null && File.Exists(restored.Backup + ".json"));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static byte[] SyntheticImage(bool dll)
+    {
+        var data = new byte[dll ? 0x600 : 0x400];
+        data[0] = (byte)'M';
+        data[1] = (byte)'Z';
+        Write32(data, 0x3C, 0x80);
+        data[0x80] = (byte)'P';
+        data[0x81] = (byte)'E';
+        const int coff = 0x84, opt = 0x98;
+        Write16(data, coff, 0x8664);
+        Write16(data, coff + 2, dll ? 2 : 1);
+        Write16(data, coff + 16, 0xF0);
+        Write16(data, coff + 18, dll ? 0x2002 : 0x0002);
+        Write16(data, opt, 0x20B);
+        Write32(data, opt + 16, dll ? 0 : 0x1010);
+        Write32(data, opt + 32, 0x1000);
+        Write32(data, opt + 36, 0x200);
+        Write32(data, opt + 56, dll ? 0x3000 : 0x2000);
+        Write32(data, opt + 60, 0x200);
+        Write32(data, opt + 108, 16);
+        const int table = opt + 0xF0;
+        WriteSection(data, table, ".text", 0x1000, 0x200, 0x200, 0x200, 0x60000020);
+        if (dll)
+        {
+            WriteSection(data, table + 40, ".edata", 0x2000, 0x200, 0x400, 0x200, 0x40000040);
+            Write32(data, opt + 112, 0x2000);
+            Write32(data, opt + 116, 0x100);
+            const int dir = 0x400;
+            Write32(data, dir + 16, 1);
+            Write32(data, dir + 20, 1);
+            Write32(data, dir + 24, 1);
+            Write32(data, dir + 28, 0x2040);
+            Write32(data, dir + 32, 0x2044);
+            Write32(data, dir + 36, 0x2048);
+            Write32(data, 0x440, 0x1010);
+            Write32(data, 0x444, 0x2050);
+            Write16(data, 0x448, 0);
+            Encoding.ASCII.GetBytes("zlag_init\0").CopyTo(data, 0x450);
+        }
+        return data;
+    }
+
+    private static void WriteSection(byte[] b, int at, string name, int va, int vs, int raw, int size,
+        int chars)
+    {
+        Encoding.ASCII.GetBytes(name).CopyTo(b, at);
+        Write32(b, at + 8, vs);
+        Write32(b, at + 12, va);
+        Write32(b, at + 16, size);
+        Write32(b, at + 20, raw);
+        Write32(b, at + 36, chars);
+    }
+
+    private static void Write16(byte[] b, int at, int value) =>
+        BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(at), (ushort)value);
+
+    private static void Write32(byte[] b, int at, int value) =>
+        BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(at), (uint)value);
+
+    // ------------------------------------------------------------ skin library
+
+    private static void CollectionStoreRoundTrip()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "forgex-skins-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new CollectionStore(root);
+            var builtIns = store.List();
+            Check("collection built-ins", builtIns.Count == 6 && builtIns.All(s => s.BuiltIn));
+
+            var profile = new SkinProfile
+            {
+                Name = "Text Test Skin", Base = "nord", Accent = "#a9c3de", Surface = "#121820",
+                Radius = 10, Height = 38, Padding = 20, Motion = "fade", Duration = 240, IconStyle = "line",
+            };
+            Check("collection save", store.Save(profile, out _));
+            var listed = store.List();
+            Check("collection saved listed", listed.Count == 7 &&
+                listed.Any(s => !s.BuiltIn && s.Name == profile.Name));
+            var skin = listed.First(s => !s.BuiltIn);
+            var loaded = store.Load(skin, out _);
+            Check("collection load", loaded != null && loaded.Name == profile.Name && loaded.Radius == 10);
+            var exportPath = Path.Combine(root, "export.json");
+            Check("collection export", store.Export(skin, exportPath, out _) == exportPath &&
+                File.Exists(exportPath));
+            Check("collection bad import", store.Import("{ not json", out _) == null);
+            Check("collection delete", store.Delete(skin, out _) && !File.Exists(skin.Path));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static void ThemeCatalogIncludesLight()
+    {
+        Check("theme count", ThemeService.Themes.Count == 7);
+        Check("theme paper present", ThemeService.Themes.Any(t => t.Key == "paper" && t.Name == "Paper Light"));
+        Check("theme paper name", ThemeService.NameOf("paper") == "Paper Light");
+        Check("theme fallback name", ThemeService.NameOf("missing") == "Rose Noir");
     }
 
     private static byte[] BuildIntegrityExe()

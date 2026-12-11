@@ -72,10 +72,13 @@ res.json  = { "ok": bool, "out": json-string, "err": string }
   validates locally before calling `apply` — the engine has no separate
   dry-run op, and this doc previously over-claimed `engine.restore` and a
   `theme dryrun` action.
-- Integrity, Debloat and Boot Experience are native C# ports and do not
-  go through this seam; privileged ones re-launch the app as
-  `ForgeX.exe --native-op <job> --native-result <res>` with UAC (see
-  below).
+- Integrity, Debloat, Boot Experience, Skins, Player Interface and the DLL
+  Patcher are native C# engines and do not go through this seam; privileged
+  ones re-launch the app as `ForgeX.exe --native-op <job> --native-result
+  <res>` with UAC (see below). Their ops are `integrity.*`, `debloat.*`,
+  `boot.*`, `skin.apply`, `appearance.apply`, `dll.apply` / `dll.restore`.
+  Skin and appearance batch runs execute every engine read/write inside
+  **one** elevated helper so the whole batch needs a single UAC prompt.
 - `NativeEngine` (Core/NativeEngine.cs) is the only place that spawns the
   engine; view models never invent results. If the engine or a command
   is unavailable, the UI says so (`ENGINE OFFLINE`, "backend unavailable"
@@ -102,8 +105,8 @@ Sidebar: WORKSPACE (Overview, Color Studio, Resource Explorer) ·
 PATCHING (Performance, Player Interface, Boot Experience, DLL Patcher,
 Discord Presence) · TOOLS (Integrity, Debloat & Android, Skins,
 Collection, Recovery) · SYSTEM (Settings, Logs, About). Every nav item
-resolves to a real page; operations that have no backend are explicit
-"backend unavailable / planned" pages, never fake controls.
+resolves to a real page with a real native path; where a backend cannot be
+connected the page says so explicitly, never with fake controls.
 
 ## Boot Experience (native patcher)
 
@@ -236,11 +239,17 @@ See `FORGE-X-FEATURE-MATRIX.md` for per-feature status and
 - The Qt in-dialog FPS-slider detour (`FpsPatcher`) is not ported; the
   player's own `enable_high_fps` / `max_fps=240` / VSync-off switches on
   Debloat & Android are the supported path, and Performance says so.
-- Skins (QML skin compiler + player icons), Collection and Player Interface
-  (layout/widget injection) and DLL Patcher (verified detour targets) are
-  still explicit "planned/unavailable" pages: they need a working Qt 6.5
-  toolchain or verified per-build patch sites this machine does not have.
-  They are never painted as working.
+- Skins, Collection, Player Interface and DLL Patcher now have real native
+  paths (QML skin compiler + icon SVGs, local skin library, literal design
+  tokens over `UiThemeObject.qml` / `plr.qml`, PE startup-import injection
+  with hash-bound backup/journal/rollback). None has been applied to the
+  real player in this session; the harness exercises them on synthetic
+  fixtures only. Real applies need the player closed + UAC, and the DLL
+  Patcher states that changing the EXE invalidates its Authenticode
+  signature and never calls the exported function.
+- Paper Light is the first light palette; it inverts hover/pressed/selection
+  sheens and ambient bands, but a handful of page-level XAML overlays that
+  hardcode white alphas may still need a readability pass on real captures.
 - Integrity on 5.22.75 currently refuses with "AMBIGUOUS · NO WRITE":
   the legacy anchor strings are absent, so no unique site exists. Fixing
   this needs per-build anchors; the safe refusal is intentional.

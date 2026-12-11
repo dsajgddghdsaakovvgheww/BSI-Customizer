@@ -52,6 +52,18 @@
       <DataTemplate DataType="{x:Type vm:DebloatViewModel}">
         <views:DebloatView />
       </DataTemplate>
+      <DataTemplate DataType="{x:Type vm:SkinsViewModel}">
+        <views:SkinsView />
+      </DataTemplate>
+      <DataTemplate DataType="{x:Type vm:CollectionViewModel}">
+        <views:CollectionView />
+      </DataTemplate>
+      <DataTemplate DataType="{x:Type vm:PlayerInterfaceViewModel}">
+        <views:PlayerInterfaceView />
+      </DataTemplate>
+      <DataTemplate DataType="{x:Type vm:DllPatcherViewModel}">
+        <views:DllPatcherView />
+      </DataTemplate>
       <DataTemplate DataType="{x:Type vm:SettingsViewModel}">
         <views:SettingsView />
       </DataTemplate>

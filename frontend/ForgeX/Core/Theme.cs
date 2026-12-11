@@ -34,7 +34,8 @@ public static class ThemeService
         string GlassTop, string GlassMid, string GlassBottom,
         string PrimaryTop, string PrimaryMid, string PrimaryBottom,
         string BackdropTop, string BackdropMid, string BackdropBottom,
-        string SidebarTint, string LogTint, string Snow);
+        string SidebarTint, string LogTint, string Snow,
+        bool IsLight = false);
 
     private static readonly Palette[] s_palettes =
     {
@@ -109,6 +110,19 @@ public static class ThemeService
             "#FFF2F5F9", "#FFD3DAE2", "#FFB4BEC9",
             "#FF090A0C", "#FF0C0E12", "#FF08090B",
             "#FF0D0F13", "#FF0C0E11", "#FFF2F5FA"),
+
+        new("paper", "Paper Light", "Rose ink on warm paper",
+            "#FFF6F0EC", "#FFEFE6E1", "#FFF9F4F1", "#F2FFFDFB", "#FFFFFFFF",
+            "#FFD8CCC5", "#FFE8DFD9",
+            "#FF221A1D", "#FF5E4E55", "#FF8D7B83",
+            "#FF9B4D64", "#FFC06B84", "#1F9B4D64",
+            "#FF2F8B62", "#FFB27A22", "#FFC2403A",
+            "#FFFFFFFF", "#B8FFFFFF",
+            "#D9FFFFFF", "#B3FFFFFF", "#99FFFFFF",
+            "#FFFFFDFB", "#FFF3E9E4", "#FFE6D8D1",
+            "#FFFFFBF8", "#FFF8F0EB", "#FFF1E6E0",
+            "#FFF0E8E3", "#FFF8F2EE", "#FFB892A2",
+            true),
     };
 
     public static IReadOnlyList<ThemeOption> Themes { get; } = s_palettes
@@ -161,17 +175,18 @@ public static class ThemeService
         Solid("Warning", palette.Warning);
         Solid("Error", palette.Error);
         Solid("Ink", palette.Ink);
-        Solid("Hover", "#0FFFFFFF");
-        Solid("Pressed", "#1AFFFFFF");
-        Solid("Selection", "#1FFFFFFF");
+        var light = palette.IsLight;
+        Solid("Hover", light ? "#0F000000" : "#0FFFFFFF");
+        Solid("Pressed", light ? "#1A000000" : "#1AFFFFFF");
+        Solid("Selection", light ? "#1F000000" : "#1FFFFFFF");
         Solid("Field", palette.Field);
         Solid("SilverDim", WithAlpha(palette.Accent, 0x8B));
         Solid("SilverDimBg", WithAlpha(palette.Accent, 0x1F));
         Solid("SuccessDim", WithAlpha(palette.Success, 0x22));
         Solid("WarningDim", WithAlpha(palette.Warning, 0x22));
         Solid("ErrorDim", WithAlpha(palette.Error, 0x22));
-        Solid("BorderGlass", "#17FFFFFF");
-        Solid("BorderHover", "#33FFFFFF");
+        Solid("BorderGlass", light ? "#17000000" : "#17FFFFFF");
+        Solid("BorderHover", light ? "#33000000" : "#33FFFFFF");
         Solid("BorderFocus", WithAlpha(palette.Accent, 0xB3));
         Solid("WindowCloseHover", "#FFC42B1C");
 
@@ -180,22 +195,27 @@ public static class ThemeService
             WithAlpha(palette.GlassTop, 0x82), WithAlpha(palette.GlassMid, 0x56), WithAlpha(palette.GlassBottom, 0x46), 0, 0, 1, 1);
         res["Brush.GlassSheet"] = Linear2(WithAlpha(palette.SidebarTint, 0xD9), WithAlpha(palette.LogTint, 0xB3));
         res["Brush.SilverGrad"] = Linear(palette.PrimaryTop, palette.PrimaryMid, palette.PrimaryBottom, 0, 0, 0, 1);
-        res["Brush.Sheen"] = Linear("#00FFFFFF", "#7AFFFFFF", "#00FFFFFF", 0, 0, 1, 0);
+        res["Brush.Sheen"] = light
+            ? Linear("#00FFFFFF", "#66FFFFFF", "#00FFFFFF", 0, 0, 1, 0)
+            : Linear("#00FFFFFF", "#7AFFFFFF", "#00FFFFFF", 0, 0, 1, 0);
         res["Brush.ShellBackdrop"] = Linear(palette.BackdropTop, palette.BackdropMid, palette.BackdropBottom, 0, 0, 1, 1);
         res["Brush.Titlebar"] = Linear2(palette.BackdropMid, palette.BackdropTop, 0, 0, 0, 1);
         res["Brush.SidebarTint"] = Frozen(new SolidColorBrush(Parse(palette.SidebarTint)));
         res["Brush.LogTint"] = Frozen(new SolidColorBrush(Parse(palette.LogTint)));
         res["Brush.Snow"] = Frozen(new SolidColorBrush(Parse(palette.Snow)));
 
+        var bandClear = light ? "#00000000" : "#00FFFFFF";
+        var bandSoft = light ? "#0A000000" : "#0AFFFFFF";
+        var bandFaint = light ? "#08000000" : "#08FFFFFF";
         var band = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
-        band.GradientStops.Add(new GradientStop(Parse("#00FFFFFF"), 0));
-        band.GradientStops.Add(new GradientStop(Parse("#0AFFFFFF"), 0.22));
+        band.GradientStops.Add(new GradientStop(Parse(bandClear), 0));
+        band.GradientStops.Add(new GradientStop(Parse(bandSoft), 0.22));
         band.GradientStops.Add(new GradientStop(Parse(WithAlpha(palette.Accent, 0x08)), 0.34));
-        band.GradientStops.Add(new GradientStop(Parse("#00FFFFFF"), 0.46));
-        band.GradientStops.Add(new GradientStop(Parse("#08FFFFFF"), 0.62));
-        band.GradientStops.Add(new GradientStop(Parse("#00FFFFFF"), 0.72));
+        band.GradientStops.Add(new GradientStop(Parse(bandClear), 0.46));
+        band.GradientStops.Add(new GradientStop(Parse(bandFaint), 0.62));
+        band.GradientStops.Add(new GradientStop(Parse(bandClear), 0.72));
         band.GradientStops.Add(new GradientStop(Parse(WithAlpha(palette.Accent, 0x0A)), 0.86));
-        band.GradientStops.Add(new GradientStop(Parse("#00FFFFFF"), 0.97));
+        band.GradientStops.Add(new GradientStop(Parse(bandClear), 0.97));
         res["Brush.AmbientBand"] = Frozen(band);
 
         var glow = new RadialGradientBrush();
