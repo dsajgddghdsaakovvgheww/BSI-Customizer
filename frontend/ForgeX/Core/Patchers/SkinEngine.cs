@@ -443,7 +443,7 @@ public static class SkinEngine
             if (!file.Name.EndsWith(".svg", StringComparison.OrdinalIgnoreCase)) continue;
             var glyph = GlyphFor(file.Name);
             overrides.TryGetValue(file.Path, out var svg);
-            svg ??= overrides.TryGetValue(file.Name, out var byName) ? byName : null;
+            svg ??= overrides.TryGetValue(file.Name, out var byFileName) ? byFileName : null;
             if (svg == null)
             {
                 if (glyph.Length == 0) continue;
