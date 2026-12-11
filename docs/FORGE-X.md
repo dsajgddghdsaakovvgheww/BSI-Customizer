@@ -66,9 +66,16 @@ res.json  = { "ok": bool, "out": json-string, "err": string }
 - Writes self-elevate via UAC inside the engine, create a backup and
   verify by re-reading the resource.
 - Commands used by this frontend: `engine.installs`, `engine.resources`
-  (`scan` / `read` / `write`), `engine.theme` (`read` / `apply` /
-  `dryrun`), `engine.backup` / `engine.restore` (Recovery),
-  `engine.rpcid` (`find` / `status` / `replace` / `undo`).
+  (`scan` / `read` / `write`), `engine.theme` (`read` / `apply`),
+  `engine.backup` / `engine.backupRestore` (Recovery), `engine.rpcid`
+  (`find` / `status` / `replace` / `undo`). The Color Studio dry run
+  validates locally before calling `apply` — the engine has no separate
+  dry-run op, and this doc previously over-claimed `engine.restore` and a
+  `theme dryrun` action.
+- Integrity, Debloat and Boot Experience are native C# ports and do not
+  go through this seam; privileged ones re-launch the app as
+  `ForgeX.exe --native-op <job> --native-result <res>` with UAC (see
+  below).
 - `NativeEngine` (Core/NativeEngine.cs) is the only place that spawns the
   engine; view models never invent results. If the engine or a command
   is unavailable, the UI says so (`ENGINE OFFLINE`, "backend unavailable"
@@ -85,6 +92,7 @@ ForgeX/
   Controls/                ColorPicker (HSV/alpha), AvalonEdit tweaks
   Design/                  Colors, Typography, Dimensions, control styles
   Core/                    AppState, NativeEngine, EngineLocator, settings
+  Core/Patchers/           Integrity, Debloat, conf parser, PE reader, UAC ops
   Auth/                    Discord PKCE service + config
   Boot/                    native boot-screen patcher (see below)
   Interop/                 dark chrome, DPI helpers
@@ -122,13 +130,52 @@ go through the engine — the pipeline is native C# in `Boot/`:
 - The script's anti-tamper / integrity-guard / debugger-detection code is
   deliberately **not** ported; only the patcher behaviour is.
 
+## Integrity & Debloat (native patchers)
+
+Both are C# ports of the retired Qt modules (`src/core/IntegrityPatcher.cpp`,
+`DebloatConfig.cpp`, `DebloatPatcher.cpp`) and live in `Core/Patchers/`:
+
+- `PeImage` — minimal PE32+ reader (sections, RVA↔raw mapping).
+- `IntegrityPatcher` — finds the `E8 .. 84 C0 74` JZ on "failed to verify"
+  and the RIP-relative LEA near the integrity strings, requires exactly one
+  verified site, keeps a `.bak` once, writes two `90 90` bytes with a
+  same-size verified write and rollback, restores from the backup when the
+  backup proves the patch. Analysis is read-only and always allowed; patch,
+  dry run and restore run elevated and refuse while `HD-Player` is running.
+- `ConfFile` + `DebloatPatcher` — byte-preserving `bluestacks.conf` edits
+  (BOM, quoted spans, comments, duplicate-key refusal), ads/telemetry/
+  download/cloud/ADB flips, per-instance `notifications`, `enable_high_fps`,
+  `max_fps`, `enable_vsync`, `split_ad_enabled`, tagged hosts ad block,
+  cloud folders parked as `.bsi-disabled`, and `HKCU\...\GpuPreference=2;`
+  with the exact before-value recorded. A JSON state file under
+  `%APPDATA%\ForgeX\debloat\` enables a restore that only rewrites values
+  this app actually wrote.
+- `NativeOps` — unprivileged work runs inline; privileged work re-launches
+  `ForgeX.exe --native-op … --native-result …` with `runas`. Win32 1223 is
+  reported as "Administrator approval was cancelled — nothing was changed."
+- The real 5.22.75 install currently analyzes as **AMBIGUOUS · NO WRITE**
+  (1604 clean candidates, no unique verified site): the legacy anchor
+  strings differ in this build, so the patcher refuses instead of writing.
+  Debloat detects the `Pie64` instance and shows which switches are already
+  in place. Neither was applied to the real player in this session.
+
 ## Design system
 
-- Palette (`Design/Colors.xaml`): black glass, graphite and platinum — bg
-  `#090A0C`, sidebar `#0D0F13`, workspace `#0B0D10`; elevated `#1C2126`,
-  border `#2B3239` / `#1D2228`; text `#F1F3F6` / `#A9B0BA` / `#747E89`;
-  silver `#C3CBD5`, platinum `#E8ECF2`; success `#70D6A0`, warning
-  `#E5B86C`, error `#EF8290`. No purple, no neon.
+- Six runtime themes (`Core/Theme.cs`): **Rose Noir** (default, warm rose
+  glass over ink), Midnight Snow, Emerald Haze, Amethyst Fog, Ember Dusk and
+  Platinum. Each palette supplies every brush key (backgrounds, text,
+  accent, success/warning/error, glass, backdrop, snow tint) and they swap
+  live through `DynamicResource`; the choice persists in
+  `%APPDATA%\ForgeX\settings.json`.
+- Falling snow + glass morphism: a snow particle layer drifts behind every
+  page, tinted by the active theme (`Snow` brush), over frosted cards with
+  translucent gradients and hairline borders. The Settings → APPEARANCE
+  switch (and Windows reduced-motion) stops both snow and decorative motion.
+- Static fallback palette (`Design/Colors.xaml`) is Platinum for design
+  time: bg `#090A0C`, sidebar `#0D0F13`, workspace `#0B0D10`; elevated
+  `#1C2126`, border `#2B3239` / `#1D2228`; text `#F1F3F6` / `#A9B0BA` /
+  `#747E89`; silver `#C3CBD5`, platinum `#E8ECF2`; success `#70D6A0`,
+  warning `#E5B86C`, error `#EF8290`.
 - Glass surfaces: cards use a translucent black gradient over the ambient
   layer with a `#17FFFFFF` hairline; hover lifts the border to `#33FFFFFF`.
   Buttons: platinum gradient primary with a clipped sheen sweep, 1 px hover
@@ -149,12 +196,19 @@ go through the engine — the pipeline is native C# in `Boot/`:
 
 ## Verification (this build)
 
-- `dotnet build` clean; 60-check offline test harness green
-  (`frontend\ForgeX.Tests`, covers engine JSON parsing incl. the numeric
-  `qt_major` regression, RPC/theme/scan models, hex/color utilities, and
-  the boot engine: qrc round-trip, 5.21/5.22 mode detection, modern +
-  classic boot patches, JPEG slot refit, and a full synthetic-exe patch →
-  re-patch → restore).
+- `dotnet build` clean; offline harness green (`frontend\ForgeX.Tests`:
+  engine JSON parsing incl. the numeric `qt_major` regression, RPC/theme/
+  scan models, hex/color utilities, boot engine qrc round-trip and
+  modern/classic/JPEG boot patches, byte-preserving conf parsing, debloat
+  and hosts plans, and a full synthetic integrity analyze → dry run →
+  patch → re-analyze → restore).
+- CI: `.github/workflows/forgex-ci.yml` restores, builds, runs the harness
+  and publishes the app as an artifact on `windows-latest` for pushes and
+  pull requests touching `frontend/`.
+- Live analysis of the installed 5.22.75 player: Integrity reports
+  "AMBIGUOUS · NO WRITE — 1604 candidates, no unique verified site" and
+  writes nothing; Debloat detects `Pie64`, already-on switches, hosts/cloud
+  state. Nothing was written to the real player in this session.
 - Live run against the local engine (MSI App Player 5.22.75.6322):
   installs detection, 736-resource scan (P1:149, P2:17, P3:570), 94
   theme tokens from `UiThemeObject.qml`, real QML resource read into the
@@ -179,6 +233,14 @@ See `FORGE-X-FEATURE-MATRIX.md` for per-feature status and
   5.15 compiled-unit patching and the 5.22+ template are covered by
   synthetic fixtures, but unusual builds can be rejected by the
   interface guard ("different boot screen" message).
-- FPS DLL patching, interface presets, debloat, skins, integrity
-  checksums and saved collections have no engine operations in this build
-  and are shown as planned/unavailable.
+- The Qt in-dialog FPS-slider detour (`FpsPatcher`) is not ported; the
+  player's own `enable_high_fps` / `max_fps=240` / VSync-off switches on
+  Debloat & Android are the supported path, and Performance says so.
+- Skins (QML skin compiler + player icons), Collection and Player Interface
+  (layout/widget injection) and DLL Patcher (verified detour targets) are
+  still explicit "planned/unavailable" pages: they need a working Qt 6.5
+  toolchain or verified per-build patch sites this machine does not have.
+  They are never painted as working.
+- Integrity on 5.22.75 currently refuses with "AMBIGUOUS · NO WRITE":
+  the legacy anchor strings are absent, so no unique site exists. Fixing
+  this needs per-build anchors; the safe refusal is intentional.
