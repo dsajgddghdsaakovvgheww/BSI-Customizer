@@ -152,12 +152,16 @@
           <StackPanel>
             <TextBlock Text="COMMIT" Style="{StaticResource Text.Section}" FontSize="10" />
 
-            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <Grid Margin="0,12,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
               <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding RiskAcknowledged, Mode=TwoWay}"
                         VerticalAlignment="Top" Margin="0,2,10,0" />
-              <TextBlock Style="{StaticResource Text.Muted}" FontSize="10.5" TextWrapping="Wrap"
+              <TextBlock Grid.Column="1" Style="{StaticResource Text.Muted}" FontSize="10.5" TextWrapping="Wrap"
                          Text="I have read the warnings. I am authorized to modify this software, every player instance is closed, and I understand the EXE signature becomes invalid." />
-            </StackPanel>
+            </Grid>
 
             <Button Style="{StaticResource Btn.Primary}" Height="42" Margin="0,14,0,0"
                     Command="{Binding ApplyCommand}">
