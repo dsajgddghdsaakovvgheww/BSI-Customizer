@@ -73,7 +73,7 @@
                        Foreground="{DynamicResource Brush.TextMuted}" />
           </Grid>
           <WrapPanel Margin="0,9,0,0">
-            <Border Style="{StaticResource Chip}" Margin="0,0,6,0">
+            <Border Margin="0,0,6,0">
               <Border.Style>
                 <Style TargetType="Border" BasedOn="{StaticResource Chip}">
                   <Setter Property="Background" Value="{DynamicResource Brush.Field}" />
