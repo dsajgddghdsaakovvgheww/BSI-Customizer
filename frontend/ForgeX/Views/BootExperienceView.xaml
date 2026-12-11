@@ -1,0 +1,379 @@
+<UserControl x:Class="ForgeX.Views.BootExperienceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:core="clr-namespace:ForgeX.Core">
+  <Grid Margin="22,16,22,18">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="14" />
+      <ColumnDefinition Width="368" />
+    </Grid.ColumnDefinitions>
+
+    <!-- ============================== left: target / options / log ============================== -->
+    <Grid Grid.Column="0">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
+
+      <!-- target -->
+      <Border Style="{StaticResource Card}" Padding="18,16">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+
+          <Grid>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="BOOT WALLPAPER" Style="{StaticResource Text.Section}" FontSize="10" />
+              <TextBlock Text="· HD-PLAYER.EXE" Style="{StaticResource Text.Chip}" FontSize="8.5"
+                         Foreground="{DynamicResource Brush.TextMuted}" Margin="7,0,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+              <Border Style="{StaticResource Chip}" Background="{DynamicResource Brush.SilverDimBg}"
+                      BorderBrush="#55BAC3CE" Margin="0,0,8,0">
+                <TextBlock Text="{Binding Badge}" FontFamily="{StaticResource Font.Mono}" FontSize="9.5"
+                           FontWeight="SemiBold" Foreground="{DynamicResource Brush.Platinum}" />
+              </Border>
+              <ItemsControl ItemsSource="{Binding Profiles}" VerticalAlignment="Center">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Orientation="Horizontal" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Button Margin="0,0,5,0"
+                            Command="{Binding DataContext.SwitchProfileCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            CommandParameter="{Binding Key}"
+                            ToolTip="Switch profile (MSI App Player / BlueStacks)">
+                      <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource Btn.Ghost}">
+                          <Setter Property="Height" Value="24" />
+                          <Setter Property="Padding" Value="9,0" />
+                          <Setter Property="FontSize" Value="10" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsOn}" Value="True">
+                              <Setter Property="Background" Value="{DynamicResource Brush.SilverDimBg}" />
+                              <Setter Property="BorderBrush" Value="{DynamicResource Brush.Silver}" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Button.Style>
+                      <TextBlock Text="{Binding Label}" FontSize="10" FontWeight="SemiBold">
+                        <TextBlock.Style>
+                          <Style TargetType="TextBlock">
+                            <Setter Property="FontFamily" Value="{StaticResource Font.Ui}" />
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}" />
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding IsOn}" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource Brush.Platinum}" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </TextBlock.Style>
+                      </TextBlock>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </Grid>
+
+          <TextBlock Grid.Row="1" Text="{Binding ExePath}" FontFamily="{StaticResource Font.Mono}" FontSize="11.5"
+                     Foreground="{DynamicResource Brush.TextPrimary}" TextWrapping="Wrap" Margin="0,11,0,0" />
+
+          <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,8,0,0">
+            <Border Style="{StaticResource Chip}" Margin="0,0,6,0">
+              <TextBlock FontSize="8.5" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextSecondary}">
+                <Run Text="VERSION " /><Run Text="{Binding VersionText, Mode=OneWay}" />
+              </TextBlock>
+            </Border>
+            <Border Style="{StaticResource Chip}" Margin="0,0,6,0">
+              <TextBlock Text="{Binding ModeShort}" FontSize="8.5" FontWeight="SemiBold"
+                         Foreground="{DynamicResource Brush.Silver}" />
+            </Border>
+            <Border Style="{StaticResource Chip}" Background="{DynamicResource Brush.SuccessDim}"
+                    BorderBrush="#3A70D6A0">
+              <TextBlock Text="{Binding ProfileName}" FontSize="8.5" FontWeight="SemiBold"
+                         Foreground="{DynamicResource Brush.Success}" />
+            </Border>
+          </StackPanel>
+
+          <Grid Grid.Row="3" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="{Binding ModeText}" Style="{StaticResource Text.Secondary}" FontSize="11"
+                       VerticalAlignment="Center" Margin="0,0,12,0" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button Style="{StaticResource Btn.Ghost}" Height="26" Padding="10,0"
+                      Command="{Binding DetectCommand}" Margin="0,0,6,0">
+                <TextBlock Text="Re-detect" FontSize="10.5" Foreground="{DynamicResource Brush.TextPrimary}" />
+              </Button>
+              <Button Style="{StaticResource Btn.Ghost}" Height="26" Padding="10,0"
+                      Command="{Binding SelectExeCommand}" Margin="0,0,6,0">
+                <TextBlock Text="Select EXE" FontSize="10.5" Foreground="{DynamicResource Brush.TextPrimary}" />
+              </Button>
+              <Button Style="{StaticResource Btn.Ghost}" Height="26" Padding="10,0"
+                      Command="{Binding OpenFolderCommand}">
+                <TextBlock Text="Open folder" FontSize="10.5" Foreground="{DynamicResource Brush.TextPrimary}" />
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Grid>
+      </Border>
+
+      <!-- options -->
+      <Border Grid.Row="1" Style="{StaticResource Card}" Padding="18,14" Margin="0,12,0,0">
+        <StackPanel>
+          <Grid>
+            <TextBlock Text="WALLPAPER OPTIONS" Style="{StaticResource Text.Section}" FontSize="10" />
+            <TextBlock Text="{Binding AdsLabel}" HorizontalAlignment="Right" FontFamily="{StaticResource Font.Mono}"
+                       FontSize="8.5" FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextMuted}" />
+          </Grid>
+
+          <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="218" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding UseImage, Mode=TwoWay}"
+                      VerticalAlignment="Center" Margin="0,0,12,0" />
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <TextBlock Text="Static wallpaper image" FontSize="12.5" FontWeight="SemiBold" />
+              <TextBlock Text="Replaces the boot wallpaper picture." Style="{StaticResource Text.Muted}"
+                         FontSize="10.5" Margin="0,2,0,0" />
+            </StackPanel>
+            <Border Grid.Column="2" Background="{DynamicResource Brush.Field}" BorderBrush="{DynamicResource Brush.Border}"
+                    BorderThickness="1" CornerRadius="4" Height="30" Padding="9,0" VerticalAlignment="Center"
+                    ToolTip="{Binding ImagePath}">
+              <TextBlock Text="{Binding ImageName}" FontFamily="{StaticResource Font.Mono}" FontSize="10.5"
+                         Foreground="{DynamicResource Brush.TextSecondary}" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis" />
+            </Border>
+            <Button Grid.Column="3" Style="{StaticResource Btn.Ghost}" Height="30" Padding="12,0" Margin="8,0,0,0"
+                    Command="{Binding BrowseImageCommand}">
+              <TextBlock Text="Browse" FontSize="11" Foreground="{DynamicResource Brush.TextPrimary}" />
+            </Button>
+          </Grid>
+
+          <Border Style="{StaticResource Divider}" Margin="0,10,0,10" />
+
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="218" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding UseVideo, Mode=TwoWay}"
+                      VerticalAlignment="Center" Margin="0,0,12,0" />
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+              <TextBlock Text="Live wallpaper (video)" FontSize="12.5" FontWeight="SemiBold" />
+              <TextBlock Text="Plays your video on the boot screen." Style="{StaticResource Text.Muted}"
+                         FontSize="10.5" Margin="0,2,0,0" />
+            </StackPanel>
+            <Border Grid.Column="2" Background="{DynamicResource Brush.Field}" BorderBrush="{DynamicResource Brush.Border}"
+                    BorderThickness="1" CornerRadius="4" Height="30" Padding="9,0" VerticalAlignment="Center"
+                    ToolTip="{Binding VideoPath}">
+              <TextBlock Text="{Binding VideoName}" FontFamily="{StaticResource Font.Mono}" FontSize="10.5"
+                         Foreground="{DynamicResource Brush.TextSecondary}" VerticalAlignment="Center"
+                         TextTrimming="CharacterEllipsis" />
+            </Border>
+            <Button Grid.Column="3" Style="{StaticResource Btn.Ghost}" Height="30" Padding="12,0" Margin="8,0,0,0"
+                    Command="{Binding BrowseVideoCommand}">
+              <TextBlock Text="Browse" FontSize="11" Foreground="{DynamicResource Brush.TextPrimary}" />
+            </Button>
+          </Grid>
+
+          <TextBlock Style="{StaticResource Text.Muted}" FontSize="10.5" Margin="0,12,0,0"
+                     Text="Both options combine: the video plays first, your image is the fallback. The clean look (transparent bottom panel, no solid colour fallback, no “Loading…” text) is always applied." />
+        </StackPanel>
+      </Border>
+
+      <!-- log -->
+      <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0" Margin="0,12,0,0">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="32" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+          <Border BorderBrush="{DynamicResource Brush.BorderSoft}" BorderThickness="0,0,0,1" Padding="14,0">
+            <Grid>
+              <TextBlock Text="PATCH LOG" Style="{StaticResource Text.Section}" FontSize="9.5" VerticalAlignment="Center" />
+              <TextBlock Text="NATIVE BACKEND · REAL WRITES" HorizontalAlignment="Right" VerticalAlignment="Center"
+                         FontFamily="{StaticResource Font.Mono}" FontSize="8.5" Foreground="{DynamicResource Brush.TextMuted}" />
+            </Grid>
+          </Border>
+          <ListBox x:Name="LogList" Grid.Row="1" ItemsSource="{Binding Logs}" Background="Transparent"
+                   BorderThickness="0" Margin="0,4" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                   VirtualizingPanel.IsVirtualizing="True">
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem">
+                <Setter Property="Focusable" Value="False" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                      <Border Background="Transparent" Padding="14,1.5">
+                        <ContentPresenter />
+                      </Border>
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="52" />
+                    <ColumnDefinition Width="42" />
+                    <ColumnDefinition Width="*" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="{Binding Time}" FontFamily="{StaticResource Font.Mono}" FontSize="9.5"
+                             Foreground="{DynamicResource Brush.TextMuted}" VerticalAlignment="Top" />
+                  <TextBlock Grid.Column="1" Text="{Binding Level}" FontFamily="{StaticResource Font.Mono}"
+                             FontSize="9" FontWeight="SemiBold" VerticalAlignment="Top">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock">
+                        <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+                        <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding Level}" Value="ok">
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.Success}" />
+                          </DataTrigger>
+                          <DataTrigger Binding="{Binding Level}" Value="warn">
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.Warning}" />
+                          </DataTrigger>
+                          <DataTrigger Binding="{Binding Level}" Value="err">
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.Error}" />
+                          </DataTrigger>
+                          <DataTrigger Binding="{Binding Level}" Value="dim">
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.TextMuted}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                  <TextBlock Grid.Column="2" Text="{Binding Text}" FontFamily="{StaticResource Font.Mono}" FontSize="10"
+                             Foreground="{DynamicResource Brush.TextSecondary}" TextWrapping="Wrap" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- ============================== right: patch action + contract ============================== -->
+    <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel>
+        <Border Style="{StaticResource Card}" Padding="18,16">
+          <StackPanel>
+            <Grid>
+              <TextBlock Text="PATCH" Style="{StaticResource Text.Section}" FontSize="10" />
+              <Border Style="{StaticResource Chip}" HorizontalAlignment="Right"
+                      Background="{DynamicResource Brush.SilverDimBg}">
+                <TextBlock Text="{Binding AdsLabel}" FontSize="8" FontWeight="Bold"
+                           Foreground="{DynamicResource Brush.TextSecondary}" />
+              </Border>
+            </Grid>
+            <TextBlock Style="{StaticResource Text.Secondary}" FontSize="11.5" Margin="0,8,0,12"
+                       Text="Every run starts from HD-Player.exe.bak, edits the exe at its original size and then clears the profile cache. If the file is patched already, the .bak is the baseline." />
+
+            <Button Style="{StaticResource Btn.Primary}" Height="42" Command="{Binding PatchCommand}">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{Binding BusyLabel}" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="{DynamicResource Brush.Ink}" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+
+            <TextBlock Text="{Binding StatusText}" Style="{StaticResource Text.Muted}" FontSize="11"
+                       Margin="0,10,0,0" />
+
+            <Border Background="{DynamicResource Brush.SuccessDim}" BorderBrush="#5570D6A0" BorderThickness="1"
+                    CornerRadius="6" Padding="12,10" Margin="0,12,0,0"
+                    core:Motion.PopKey="{Binding HasResult}"
+                    Visibility="{Binding HasResult, Converter={StaticResource BoolToVis}}">
+              <StackPanel>
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="&#xE73E;" FontFamily="{StaticResource Font.Icon}" FontSize="13"
+                             Foreground="{DynamicResource Brush.Success}" VerticalAlignment="Center" />
+                  <TextBlock Text="PATCH APPLIED" FontSize="10" FontWeight="Bold"
+                             Foreground="{DynamicResource Brush.Success}" Margin="7,0,0,0" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Text="Start BlueStacks / MSI App Player to see the new boot screen."
+                           Style="{StaticResource Text.Secondary}" FontSize="10.5" Margin="0,6,0,0" />
+                <ItemsControl ItemsSource="{Binding ResultChips}" Margin="0,2,0,0">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border Style="{StaticResource Chip}" Margin="0,6,6,0">
+                        <TextBlock Text="{Binding}" FontFamily="{StaticResource Font.Mono}" FontSize="8.5"
+                                   Foreground="{DynamicResource Brush.TextSecondary}" />
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+
+            <Button Style="{StaticResource Btn.Ghost}" Margin="0,10,0,0" Command="{Binding RestoreCommand}"
+                    Visibility="{Binding RestoreAvailable, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="Restore original (.bak)" FontSize="11" Foreground="{DynamicResource Brush.TextPrimary}" />
+            </Button>
+
+            <Border Style="{StaticResource Divider}" Margin="0,12,0,10" />
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="&#xE72E;" FontFamily="{StaticResource Font.Icon}" FontSize="10"
+                         Foreground="{DynamicResource Brush.TextMuted}" Margin="0,1,0,0" />
+              <TextBlock Grid.Column="1" Text="{Binding ElevationNote}" Style="{StaticResource Text.Muted}"
+                         FontSize="10" TextWrapping="Wrap" Margin="7,0,0,0" />
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource Card}" Padding="18,16" Margin="0,12,0,0">
+          <StackPanel>
+            <TextBlock Text="WHAT THE PATCH DOES" Style="{StaticResource Text.Section}" FontSize="10" />
+            <TextBlock Style="{StaticResource Text.Secondary}" FontSize="11" Margin="0,9,0,0"
+                       Text="Always: the translucent bottom panel turns transparent, the solid colour fallback is removed and the centred “Loading…” text is cleared." />
+            <TextBlock Style="{StaticResource Text.Secondary}" FontSize="11" Margin="0,7,0,0"
+                       Text="Static image: refit to every boot JPEG slot at the slot’s original resolution, shortest side cropped." />
+            <TextBlock Style="{StaticResource Text.Secondary}" FontSize="11" Margin="0,7,0,0"
+                       Text="Live video: copied to assets\boot.&lt;ext&gt; inside the player folder and hosted by a QtMultimedia item; a missing codec falls back to the image." />
+            <TextBlock Style="{StaticResource Text.Secondary}" FontSize="11" Margin="0,7,0,0"
+                       Text="BlueStacks profile removes boot ads (promotion grid, promo banner + Click button, app banner; classic builds also the side ad slot and exit promotions popup)." />
+
+            <Border Style="{StaticResource Divider}" Margin="0,12,0,10" />
+
+            <TextBlock Text="SAFETY" Style="{StaticResource Text.Section}" FontSize="10" />
+            <TextBlock Style="{StaticResource Text.Muted}" FontSize="10.5" Margin="0,8,0,0"
+                       Text="HD-Player.exe.bak is created on the first patch and never overwritten while it is still the original. Writes are atomic and verifiably the same size." />
+            <TextBlock Style="{StaticResource Text.Muted}" FontSize="10.5" Margin="0,6,0,0"
+                       Text="Cache cleared after each patch: %LOCALAPPDATA%\HD-Player_msi5 (MSI) or %LOCALAPPDATA%\HD-Player (BlueStacks)." />
+            <TextBlock Style="{StaticResource Text.Muted}" FontSize="10.5" Margin="0,6,0,0"
+                       Text="Close the player before patching. Program Files writes need administrator approval." />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

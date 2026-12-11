@@ -1,0 +1,144 @@
+<UserControl x:Class="ForgeX.Views.PresenceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid Margin="22,16,22,18">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="14" />
+      <ColumnDefinition Width="380" />
+    </Grid.ColumnDefinitions>
+
+    <Grid Grid.Column="0">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
+
+      <Border Grid.Row="0" Style="{StaticResource Card}" Padding="18">
+        <StackPanel>
+          <Grid>
+            <TextBlock Text="RPC APP ID" Style="{StaticResource Text.Section}" />
+            <Border Style="{StaticResource Chip}" HorizontalAlignment="Right"
+                    Background="{DynamicResource Brush.SuccessDim}" BorderBrush="#5570D6A0">
+              <TextBlock FontSize="8" FontWeight="Bold" Foreground="{DynamicResource Brush.Success}">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock">
+                    <Setter Property="Text" Value="REPLACED" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Patched}" Value="False">
+                        <Setter Property="Text" Value="SHIPPED VALUE" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+            </Border>
+          </Grid>
+          <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock Text="CURRENT" Style="{StaticResource Text.Chip}" FontSize="8.5" />
+              <TextBlock Text="{Binding CurrentId}" FontFamily="{StaticResource Font.Mono}" FontSize="15"
+                         FontWeight="SemiBold" Foreground="{DynamicResource Brush.Platinum}" Margin="0,4,0,0" />
+            </StackPanel>
+            <StackPanel Grid.Column="1">
+              <TextBlock Text="ORIGINAL" Style="{StaticResource Text.Chip}" FontSize="8.5" />
+              <TextBlock Text="{Binding OriginalId}" FontFamily="{StaticResource Font.Mono}" FontSize="15"
+                         FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextSecondary}" Margin="0,4,0,0" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Bottom">
+              <Button Style="{StaticResource Btn.Ghost}" Command="{Binding FindCommand}" Margin="0,0,8,0">
+                <TextBlock Text="Find ID" FontSize="11.5" Foreground="{DynamicResource Brush.TextPrimary}" />
+              </Button>
+              <Button Style="{StaticResource Btn.Ghost}" Command="{Binding StatusCommand}">
+                <TextBlock Text="Status" FontSize="11.5" Foreground="{DynamicResource Brush.TextPrimary}" />
+              </Button>
+            </StackPanel>
+          </Grid>
+          <TextBlock Text="{Binding StatusLine}" Style="{StaticResource Text.Muted}" FontSize="11.5" Margin="0,12,0,0" />
+        </StackPanel>
+      </Border>
+
+      <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0" Margin="0,12,0,0">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="32" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+          <Border BorderBrush="{DynamicResource Brush.BorderSoft}" BorderThickness="0,0,0,1" Padding="16,0">
+            <TextBlock Text="CANDIDATES" Style="{StaticResource Text.Section}" VerticalAlignment="Center" />
+          </Border>
+          <ListBox Grid.Row="1" ItemsSource="{Binding Candidates}" Background="Transparent" BorderThickness="0" Margin="6">
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                      <Border Background="Transparent" Padding="8,5">
+                        <ContentPresenter />
+                      </Border>
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Text="{Binding Id}" FontFamily="{StaticResource Font.Mono}" FontSize="12"
+                               Foreground="{DynamicResource Brush.TextPrimary}" />
+                    <TextBlock FontSize="10.5" Foreground="{DynamicResource Brush.TextMuted}" Margin="0,2,0,0">
+                      <Run Text="{Binding Known, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{Binding Date, Mode=OneWay}" />
+                    </TextBlock>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <Border Style="{StaticResource Chip}">
+                      <TextBlock FontSize="8" FontWeight="Bold"
+                                 Foreground="{DynamicResource Brush.TextSecondary}">
+                        <Run Text="SCORE " /><Run Text="{Binding Score, Mode=OneWay}" />
+                      </TextBlock>
+                    </Border>
+                  </StackPanel>
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <Border Grid.Column="2" Style="{StaticResource Card}" Padding="18" VerticalAlignment="Top">
+      <StackPanel>
+        <TextBlock Text="REPLACE" Style="{StaticResource Text.Section}" />
+        <TextBlock Style="{StaticResource Text.Secondary}" FontSize="11.5" Margin="0,8,0,10"
+                   Text="Rewrite the Discord application ID in every stored copy. The engine keeps a .rpcid-bak and a JSON history so it can be undone." />
+        <TextBox Style="{StaticResource Field.Mono}" Text="{Binding NewId, UpdateSourceTrigger=PropertyChanged}"
+                 ToolTip="Numeric Discord application ID" />
+        <Button Style="{StaticResource Btn.Primary}" Margin="0,10,0,0" Command="{Binding ReplaceCommand}">
+          <TextBlock Text="Replace app ID" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Brush.Ink}" />
+        </Button>
+        <Button Style="{StaticResource Btn.Ghost}" Margin="0,8,0,0" Command="{Binding UndoCommand}">
+          <TextBlock Text="Restore original ID" FontSize="11.5" Foreground="{DynamicResource Brush.TextPrimary}" />
+        </Button>
+        <Border Style="{StaticResource Divider}" Margin="0,14,0,14" />
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Text="BACKUP" Style="{StaticResource Text.Chip}" FontSize="8.5" VerticalAlignment="Center" />
+          <TextBlock Text="·  .rpcid-bak" FontFamily="{StaticResource Font.Mono}" FontSize="10"
+                     Foreground="{DynamicResource Brush.TextMuted}" Margin="6,0,0,0" VerticalAlignment="Center" />
+        </StackPanel>
+        <TextBlock Style="{StaticResource Text.Muted}" FontSize="10.5" Margin="0,6,0,0"
+                   Text="Close the player before replacing. Writes to Program Files need administrator approval." />
+      </StackPanel>
+    </Border>
+  </Grid>
+</UserControl>

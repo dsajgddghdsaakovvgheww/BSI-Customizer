@@ -27,3 +27,16 @@ __pycache__/
 # Local Python tooling
 .venv/
 .harness/out/
+
+# Forge X (WPF) build outputs and capture harness folders
+frontend/**/bin/
+frontend/**/obj/
+frontend/**/publish/
+frontend/ForgeX/cap-*/
+frontend/artifacts/out/
+
+# Local-only payloads: shipped player DLLs, Chromium/Qt runtime trees and the
+# retired 8 GB working copies must never enter the repository.
+_retired/
+forge-shell/
+artifacts/

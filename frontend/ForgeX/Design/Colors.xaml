@@ -1,0 +1,115 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- FORGE X palette: black glass, graphite and platinum.
+       Surfaces sit on top of the ambient layer in ShellView, so "glass" brushes
+       carry alpha; opaque colors are reserved for text, chrome and editors. -->
+  <Color x:Key="Color.BgApp">#FF090A0C</Color>
+  <Color x:Key="Color.BgSidebar">#FF0D0F13</Color>
+  <Color x:Key="Color.BgWorkspace">#FF0B0D10</Color>
+  <Color x:Key="Color.Surface">#E614171B</Color>
+  <Color x:Key="Color.SurfaceHigh">#FF1C2126</Color>
+  <Color x:Key="Color.Border">#FF2B3239</Color>
+  <Color x:Key="Color.BorderSoft">#FF1D2228</Color>
+  <Color x:Key="Color.TextPrimary">#FFF1F3F6</Color>
+  <Color x:Key="Color.TextSecondary">#FFA9B0BA</Color>
+  <Color x:Key="Color.TextMuted">#FF747E89</Color>
+  <Color x:Key="Color.Silver">#FFC3CBD5</Color>
+  <Color x:Key="Color.Platinum">#FFE8ECF2</Color>
+  <Color x:Key="Color.Success">#FF70D6A0</Color>
+  <Color x:Key="Color.Warning">#FFE5B86C</Color>
+  <Color x:Key="Color.Error">#FFEF8290</Color>
+  <Color x:Key="Color.Ink">#FF0A0B0D</Color>
+  <Color x:Key="Color.Hover">#0FFFFFFF</Color>
+  <Color x:Key="Color.Pressed">#1AFFFFFF</Color>
+  <Color x:Key="Color.Selection">#1FFFFFFF</Color>
+  <Color x:Key="Color.Field">#CC0C0E11</Color>
+
+  <SolidColorBrush x:Key="Brush.BgApp" Color="{StaticResource Color.BgApp}" />
+  <SolidColorBrush x:Key="Brush.BgSidebar" Color="{StaticResource Color.BgSidebar}" />
+  <SolidColorBrush x:Key="Brush.BgWorkspace" Color="{StaticResource Color.BgWorkspace}" />
+  <SolidColorBrush x:Key="Brush.Surface" Color="{StaticResource Color.Surface}" />
+  <SolidColorBrush x:Key="Brush.SurfaceHigh" Color="{StaticResource Color.SurfaceHigh}" />
+  <SolidColorBrush x:Key="Brush.Border" Color="{StaticResource Color.Border}" />
+  <SolidColorBrush x:Key="Brush.BorderSoft" Color="{StaticResource Color.BorderSoft}" />
+  <SolidColorBrush x:Key="Brush.TextPrimary" Color="{StaticResource Color.TextPrimary}" />
+  <SolidColorBrush x:Key="Brush.TextSecondary" Color="{StaticResource Color.TextSecondary}" />
+  <SolidColorBrush x:Key="Brush.TextMuted" Color="{StaticResource Color.TextMuted}" />
+  <SolidColorBrush x:Key="Brush.Silver" Color="{StaticResource Color.Silver}" />
+  <SolidColorBrush x:Key="Brush.Platinum" Color="{StaticResource Color.Platinum}" />
+  <SolidColorBrush x:Key="Brush.Success" Color="{StaticResource Color.Success}" />
+  <SolidColorBrush x:Key="Brush.Warning" Color="{StaticResource Color.Warning}" />
+  <SolidColorBrush x:Key="Brush.Error" Color="{StaticResource Color.Error}" />
+  <SolidColorBrush x:Key="Brush.Ink" Color="{StaticResource Color.Ink}" />
+  <SolidColorBrush x:Key="Brush.Hover" Color="{StaticResource Color.Hover}" />
+  <SolidColorBrush x:Key="Brush.Pressed" Color="{StaticResource Color.Pressed}" />
+  <SolidColorBrush x:Key="Brush.Selection" Color="{StaticResource Color.Selection}" />
+  <SolidColorBrush x:Key="Brush.Field" Color="{StaticResource Color.Field}" />
+  <SolidColorBrush x:Key="Brush.SilverDim" Color="#FF8B95A1" />
+  <SolidColorBrush x:Key="Brush.WindowCloseHover" Color="#FFC42B1C" />
+
+  <SolidColorBrush x:Key="Brush.SuccessDim" Color="#2270D6A0" />
+  <SolidColorBrush x:Key="Brush.WarningDim" Color="#22E5B86C" />
+  <SolidColorBrush x:Key="Brush.ErrorDim" Color="#22EF8290" />
+  <SolidColorBrush x:Key="Brush.SilverDimBg" Color="#1FC3CBD5" />
+
+  <!-- glass system -->
+  <SolidColorBrush x:Key="Brush.BorderGlass" Color="#17FFFFFF" />
+  <SolidColorBrush x:Key="Brush.BorderHover" Color="#33FFFFFF" />
+  <SolidColorBrush x:Key="Brush.BorderFocus" Color="#B3C3CBD5" />
+
+  <LinearGradientBrush x:Key="Brush.Glass" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#6B000000" Offset="0" />
+    <GradientStop Color="#40000000" Offset="0.55" />
+    <GradientStop Color="#33000000" Offset="1" />
+  </LinearGradientBrush>
+
+  <LinearGradientBrush x:Key="Brush.GlassHover" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#7D000000" Offset="0" />
+    <GradientStop Color="#52000000" Offset="0.55" />
+    <GradientStop Color="#42000000" Offset="1" />
+  </LinearGradientBrush>
+
+  <LinearGradientBrush x:Key="Brush.GlassSheet" StartPoint="0,0" EndPoint="1,1">
+    <GradientStop Color="#D90B0D10" Offset="0" />
+    <GradientStop Color="#B30A0C0F" Offset="1" />
+  </LinearGradientBrush>
+
+  <!-- primary action: polished platinum -->
+  <LinearGradientBrush x:Key="Brush.SilverGrad" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#FFF2F5F9" Offset="0" />
+    <GradientStop Color="#FFD3DAE2" Offset="0.5" />
+    <GradientStop Color="#FFB4BEC9" Offset="1" />
+  </LinearGradientBrush>
+
+  <!-- diagonal ambient bands -->
+  <LinearGradientBrush x:Key="Brush.AmbientBand" StartPoint="0,0" EndPoint="1,0">
+    <GradientStop Color="#00FFFFFF" Offset="0" />
+    <GradientStop Color="#0AFFFFFF" Offset="0.22" />
+    <GradientStop Color="#05C3CBD5" Offset="0.34" />
+    <GradientStop Color="#00FFFFFF" Offset="0.46" />
+    <GradientStop Color="#08FFFFFF" Offset="0.62" />
+    <GradientStop Color="#00FFFFFF" Offset="0.72" />
+    <GradientStop Color="#06C3CBD5" Offset="0.86" />
+    <GradientStop Color="#00FFFFFF" Offset="0.97" />
+  </LinearGradientBrush>
+
+  <RadialGradientBrush x:Key="Brush.AmbientGlowSilver">
+    <GradientStop Color="#14C3CBD5" Offset="0" />
+    <GradientStop Color="#09A9B0BA" Offset="0.45" />
+    <GradientStop Color="#00000000" Offset="1" />
+  </RadialGradientBrush>
+
+  <RadialGradientBrush x:Key="Brush.AmbientGlowPlatinum">
+    <GradientStop Color="#0FE8ECF2" Offset="0" />
+    <GradientStop Color="#05000000" Offset="0.5" />
+    <GradientStop Color="#00000000" Offset="1" />
+  </RadialGradientBrush>
+
+  <LinearGradientBrush x:Key="Brush.Sheen" StartPoint="0,0" EndPoint="1,0">
+    <GradientStop Color="#00FFFFFF" Offset="0" />
+    <GradientStop Color="#7AFFFFFF" Offset="0.5" />
+    <GradientStop Color="#00FFFFFF" Offset="1" />
+  </LinearGradientBrush>
+
+</ResourceDictionary>

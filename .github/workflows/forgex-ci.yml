@@ -1,0 +1,57 @@
+name: ForgeX WPF
+
+# Build, self-test and publish the C#/.NET 10 Forge X frontend on a real
+# Windows runner. The native backend (forge-shell.exe) is a prebuilt drop and
+# is not part of this job; the self-test suite is fully offline.
+
+on:
+  push:
+    branches: [main, 'arena/**']
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/forgex-ci.yml'
+  pull_request:
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/forgex-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forgex-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build, test and publish (Windows)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore frontend/ForgeX/ForgeX.csproj
+
+      - name: Build
+        run: dotnet build frontend/ForgeX/ForgeX.csproj -c Release --no-restore
+
+      - name: Engine self-tests
+        run: dotnet run --project frontend/ForgeX.Tests/ForgeX.Tests.csproj -c Release
+
+      - name: Publish
+        run: dotnet publish frontend/ForgeX/ForgeX.csproj -c Release -o out/forge-x
+
+      - name: Upload ForgeX build
+        uses: actions/upload-artifact@v4
+        with:
+          name: ForgeX-win-x64
+          path: out/forge-x
+          retention-days: 14

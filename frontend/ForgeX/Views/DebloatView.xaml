@@ -1,0 +1,295 @@
+<UserControl x:Class="ForgeX.Views.DebloatView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:core="clr-namespace:ForgeX.Core">
+  <Grid Margin="22,16,22,18">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="*" />
+      <ColumnDefinition Width="14" />
+      <ColumnDefinition Width="368" />
+    </Grid.ColumnDefinitions>
+
+    <!-- ============================== left: target + switches ============================== -->
+    <Grid Grid.Column="0">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+      </Grid.RowDefinitions>
+
+      <!-- target -->
+      <Border Style="{StaticResource Card}" Padding="18,16">
+        <StackPanel>
+          <Grid>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="DEBLOAT &amp; ANDROID" Style="{StaticResource Text.Section}" FontSize="10" />
+              <TextBlock Text="· BLUESTACKS.CONF" Style="{StaticResource Text.Chip}" FontSize="8.5"
+                         Foreground="{DynamicResource Brush.TextMuted}" Margin="7,0,0,0" VerticalAlignment="Center" />
+            </StackPanel>
+            <Border Style="{StaticResource Chip}" HorizontalAlignment="Right">
+              <TextBlock Text="{Binding Badge}" FontFamily="{StaticResource Font.Mono}" FontSize="8.5"
+                         FontWeight="SemiBold" Foreground="{DynamicResource Brush.TextSecondary}" />
+            </Border>
+          </Grid>
+
+          <TextBlock Text="{Binding ConfPath}" FontFamily="{StaticResource Font.Mono}" FontSize="11"
+                     Foreground="{DynamicResource Brush.TextPrimary}" TextWrapping="Wrap" Margin="0,11,0,0" />
+
+          <Grid Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Text="INSTANCE" Style="{StaticResource Text.Chip}" FontSize="8.5"
+                         Foreground="{DynamicResource Brush.TextMuted}" VerticalAlignment="Center"
+                         Margin="0,0,8,0" />
+              <ComboBox Style="{StaticResource Combo.Field}" Width="168" Height="28"
+                        ItemsSource="{Binding Instances}" SelectedItem="{Binding SelectedInstance, Mode=TwoWay}"
+                        ToolTip="Per-instance switches (notifications, high FPS, ads) apply to this instance." />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+              <Button Style="{StaticResource Btn.Ghost}" Height="26" Padding="10,0" Margin="0,0,6,0"
+                      Command="{Binding OpenConfFolderCommand}">
+                <TextBlock Text="Show conf" FontSize="10.5" Foreground="{DynamicResource Brush.TextPrimary}" />
+              </Button>
+              <Button Style="{StaticResource Btn.Ghost}" Height="26" Padding="10,0"
+                      Command="{Binding RefreshCommand}">
+                <TextBlock Text="Refresh" FontSize="10.5" Foreground="{DynamicResource Brush.TextPrimary}" />
+              </Button>
+            </StackPanel>
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <!-- hosts / cloud status -->
+      <Border Grid.Row="1" Style="{StaticResource Card}" Padding="18,12" Margin="0,12,0,0">
+        <StackPanel>
+          <Grid>
+            <TextBlock Text="SYSTEM EXTRAS" Style="{StaticResource Text.Section}" FontSize="10" />
+            <TextBlock Text="{Binding PendingText}" HorizontalAlignment="Right"
+                       FontFamily="{StaticResource Font.Mono}" FontSize="8.5"
+                       Foreground="{DynamicResource Brush.TextMuted}" />
+          </Grid>
+          <WrapPanel Margin="0,9,0,0">
+            <Border Style="{StaticResource Chip}" Margin="0,0,6,0">
+              <Border.Style>
+                <Style TargetType="Border" BasedOn="{StaticResource Chip}">
+                  <Setter Property="Background" Value="{DynamicResource Brush.Field}" />
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding HostsInstalled}" Value="True">
+                      <Setter Property="Background" Value="{DynamicResource Brush.SuccessDim}" />
+                      <Setter Property="BorderBrush" Value="#3A70D6A0" />
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </Border.Style>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="HOSTS BLOCK" FontSize="8" FontWeight="Bold"
+                           Foreground="{DynamicResource Brush.TextSecondary}" />
+                <TextBlock FontFamily="{StaticResource Font.Mono}" FontSize="8" Margin="5,0,0,0">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Text" Value="OFF" />
+                      <Setter Property="Foreground" Value="{DynamicResource Brush.TextMuted}" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding HostsInstalled}" Value="True">
+                          <Setter Property="Text" Value="ON" />
+                          <Setter Property="Foreground" Value="{DynamicResource Brush.Success}" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </StackPanel>
+            </Border>
+            <ItemsControl ItemsSource="{Binding Cloud}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Style="{StaticResource Chip}" Margin="0,0,6,0" ToolTip="{Binding Path}">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="{Binding Name}" FontSize="8" FontWeight="Bold"
+                                 Foreground="{DynamicResource Brush.TextSecondary}" />
+                      <TextBlock FontFamily="{StaticResource Font.Mono}" FontSize="8" Margin="5,0,0,0">
+                        <TextBlock.Style>
+                          <Style TargetType="TextBlock">
+                            <Setter Property="Text" Value="PRESENT" />
+                            <Setter Property="Foreground" Value="{DynamicResource Brush.TextMuted}" />
+                            <Style.Triggers>
+                              <DataTrigger Binding="{Binding Moved}" Value="True">
+                                <Setter Property="Text" Value="PARKED" />
+                                <Setter Property="Foreground" Value="{DynamicResource Brush.Warning}" />
+                              </DataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </TextBlock.Style>
+                      </TextBlock>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </WrapPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- switches -->
+      <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0" Margin="0,12,0,0">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="34" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+          <Border BorderBrush="{DynamicResource Brush.BorderSoft}" BorderThickness="0,0,0,1" Padding="14,0">
+            <Grid>
+              <TextBlock Text="SWITCHES" Style="{StaticResource Text.Section}" FontSize="9.5" VerticalAlignment="Center" />
+              <TextBlock Text="ONLY SETTINGS THIS BUILD DECLARES ARE TOUCHED" HorizontalAlignment="Right"
+                         VerticalAlignment="Center" FontFamily="{StaticResource Font.Mono}" FontSize="8"
+                         Foreground="{DynamicResource Brush.TextMuted}" />
+            </Grid>
+          </Border>
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,4,0,6"
+                        HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding Options}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Border Padding="14,8">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                      </Grid.ColumnDefinitions>
+                      <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding IsOn, Mode=TwoWay}"
+                                VerticalAlignment="Top" Margin="0,2,12,0" />
+                      <StackPanel Grid.Column="1">
+                        <StackPanel Orientation="Horizontal">
+                          <TextBlock Text="{Binding GroupLabel}" FontFamily="{StaticResource Font.Mono}"
+                                     FontSize="8" FontWeight="Bold" Foreground="{DynamicResource Brush.Silver}"
+                                     VerticalAlignment="Center" Margin="0,0,7,0" />
+                          <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource Brush.TextPrimary}" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding Hint}" Style="{StaticResource Text.Muted}" FontSize="10.5"
+                                   TextWrapping="Wrap" Margin="0,3,12,0" />
+                      </StackPanel>
+                      <Border Grid.Column="2" Style="{StaticResource Chip}" VerticalAlignment="Center"
+                              Visibility="{Binding InPlace, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="IN PLACE" FontSize="8" FontWeight="Bold"
+                                   Foreground="{DynamicResource Brush.Success}" />
+                      </Border>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- ============================== right: apply + preview ============================== -->
+    <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel>
+        <Border Style="{StaticResource Card}" Padding="18,16">
+          <StackPanel>
+            <Grid>
+              <TextBlock Text="APPLY" Style="{StaticResource Text.Section}" FontSize="10" />
+              <Border Style="{StaticResource Chip}" HorizontalAlignment="Right"
+                      Background="{DynamicResource Brush.SilverDimBg}">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="{Binding SelectedCount}" FontFamily="{StaticResource Font.Mono}" FontSize="8.5"
+                             FontWeight="Bold" Foreground="{DynamicResource Brush.Platinum}" />
+                  <TextBlock Text=" SELECTED" FontSize="8" FontWeight="Bold"
+                             Foreground="{DynamicResource Brush.TextSecondary}" Margin="3,0,0,0" />
+                </StackPanel>
+              </Border>
+            </Grid>
+
+            <TextBlock Style="{StaticResource Text.Secondary}" FontSize="11.5" Margin="0,8,0,12"
+                       Text="Existing keys are flipped to off/on in place, with every other byte of bluestacks.conf left as the player wrote it." />
+
+            <Button Style="{StaticResource Btn.Primary}" Height="42" Command="{Binding ApplyCommand}">
+              <TextBlock Text="{Binding ApplyLabel}" FontSize="12.5" FontWeight="SemiBold"
+                         Foreground="{DynamicResource Brush.Ink}" />
+            </Button>
+
+            <Grid Margin="0,8,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="8" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <Button Style="{StaticResource Btn.Ghost}" Command="{Binding PreviewCommand}">
+                <TextBlock Text="Preview plan" FontSize="11" Foreground="{DynamicResource Brush.TextPrimary}" />
+              </Button>
+              <Button Grid.Column="2" Style="{StaticResource Btn.Ghost}" Command="{Binding ClearSelectionCommand}">
+                <TextBlock Text="Clear" FontSize="11" Foreground="{DynamicResource Brush.TextPrimary}" />
+              </Button>
+            </Grid>
+
+            <Button Style="{StaticResource Btn.Ghost}" Margin="0,8,0,0" Command="{Binding RestoreCommand}">
+              <TextBlock Text="Restore recorded values" FontSize="11" Foreground="{DynamicResource Brush.TextPrimary}" />
+            </Button>
+
+            <TextBlock Text="{Binding StatusText}" Style="{StaticResource Text.Muted}" FontSize="11"
+                       Margin="0,10,0,0" TextWrapping="Wrap" />
+
+            <Border Style="{StaticResource Divider}" Margin="0,12,0,10" />
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="&#xE72E;" FontFamily="{StaticResource Font.Icon}" FontSize="10"
+                         Foreground="{DynamicResource Brush.TextMuted}" Margin="0,1,0,0" />
+              <TextBlock Grid.Column="1" Text="{Binding ElevationNote}" Style="{StaticResource Text.Muted}"
+                         FontSize="10" TextWrapping="Wrap" Margin="7,0,0,0" />
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource Card}" Padding="0" Margin="0,12,0,0"
+                Visibility="{Binding HasPreview, Converter={StaticResource BoolToVis}}"
+                core:Motion.PopKey="{Binding HasPreview}">
+          <StackPanel>
+            <Border BorderBrush="{DynamicResource Brush.BorderSoft}" BorderThickness="0,0,0,1" Padding="14,0" Height="32">
+              <TextBlock Text="PLAN PREVIEW · NOTHING WRITTEN" Style="{StaticResource Text.Section}" FontSize="9.5"
+                         VerticalAlignment="Center" />
+            </Border>
+            <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto" Margin="0,6,0,6"
+                          HorizontalScrollBarVisibility="Disabled">
+              <ItemsControl ItemsSource="{Binding PreviewLines}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding}" FontFamily="{StaticResource Font.Mono}" FontSize="9.5"
+                               Foreground="{DynamicResource Brush.TextSecondary}" TextWrapping="Wrap"
+                               Margin="14,2" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </StackPanel>
+        </Border>
+
+        <Border Style="{StaticResource Card}" Padding="18,14" Margin="0,12,0,0">
+          <StackPanel>
+            <TextBlock Text="WHAT IT WRITES" Style="{StaticResource Text.Section}" FontSize="10" />
+            <TextBlock Style="{StaticResource Text.Muted}" FontSize="10.5" Margin="0,8,0,0"
+                       Text="Settings: the listed boolean keys and per-instance values. Keys the build does not declare are skipped, never created." />
+            <TextBlock Style="{StaticResource Text.Muted}" FontSize="10.5" Margin="0,6,0,0"
+                       Text="Hosts: one tagged block with ads.bluestacks.com and adsdk.bluestacks.com. Cloud apps: folders are renamed to .bsi-disabled (no deletion). GPU: HKCU per-app preference." />
+            <TextBlock Style="{StaticResource Text.Muted}" FontSize="10.5" Margin="0,6,0,0"
+                       Text="Restore puts back only values this tool wrote; a value you changed again keeps your setting." />
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+  </Grid>
+</UserControl>

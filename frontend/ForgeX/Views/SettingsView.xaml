@@ -1,0 +1,193 @@
+<UserControl x:Class="ForgeX.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="22,18,22,22" MaxWidth="880" HorizontalAlignment="Left">
+
+      <Border Style="{StaticResource Card}" Padding="18">
+        <StackPanel>
+          <TextBlock Text="ENGINE" Style="{StaticResource Text.Section}" Margin="0,0,0,10" />
+          <TextBlock Text="forge-shell.exe is the only backend. The app drives it through the headless engine protocol; nothing is simulated." Style="{StaticResource Text.Secondary}" Margin="0,0,0,10" />
+          <TextBlock Text="{Binding EngineLocation}" FontFamily="{StaticResource Font.Mono}" FontSize="11"
+                     Foreground="{DynamicResource Brush.TextSecondary}" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <Button Style="{StaticResource Btn.Ghost}" Command="{Binding OpenEngineFolderCommand}">
+              <TextBlock Text="Open engine folder" FontSize="11.5" Foreground="{DynamicResource Brush.TextPrimary}" />
+            </Button>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Card}" Padding="18" Margin="0,12,0,0">
+        <StackPanel>
+          <TextBlock Text="AUTHENTICATION" Style="{StaticResource Text.Section}" Margin="0,0,0,10" />
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="150" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Session" Style="{StaticResource Text.Muted}" FontSize="12" />
+            <TextBlock Grid.Column="1" Text="{Binding UserLine}" Style="{StaticResource Text.Body}" FontSize="12.5" />
+          </Grid>
+          <Grid Margin="0,6,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="150" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Policy source" Style="{StaticResource Text.Muted}" FontSize="12" />
+            <TextBlock Grid.Column="1" Text="{Binding AuthSource}" Style="{StaticResource Text.Secondary}" FontSize="12" />
+          </Grid>
+          <Grid Margin="0,6,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="150" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Redirect URI" Style="{StaticResource Text.Muted}" FontSize="12" />
+            <TextBlock Grid.Column="1" Text="{Binding RedirectUri}" FontFamily="{StaticResource Font.Mono}"
+                       FontSize="10.5" Foreground="{DynamicResource Brush.TextSecondary}" />
+          </Grid>
+          <Grid Margin="0,6,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="150" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Session file" Style="{StaticResource Text.Muted}" FontSize="12" />
+            <TextBlock Grid.Column="1" Text="{Binding SessionPath}" FontFamily="{StaticResource Font.Mono}"
+                       FontSize="10.5" Foreground="{DynamicResource Brush.TextSecondary}" TextWrapping="Wrap" />
+          </Grid>
+          <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <Button Style="{StaticResource Btn.Ghost}" Command="{Binding CopyRedirectCommand}" Margin="0,0,8,0">
+              <TextBlock Text="Copy redirect URI" FontSize="11.5" Foreground="{DynamicResource Brush.TextPrimary}" />
+            </Button>
+            <Button Style="{StaticResource Btn.Ghost}" Command="{Binding SignOutCommand}" Margin="0,0,8,0">
+              <TextBlock Text="Sign out" FontSize="11.5" Foreground="{DynamicResource Brush.TextPrimary}" />
+            </Button>
+            <Button Style="{StaticResource Btn.Danger}" Command="{Binding ForgetSessionCommand}">
+              <TextBlock Text="Forget saved session" FontSize="11.5" Foreground="{DynamicResource Brush.Error}" />
+            </Button>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Card}" Padding="18" Margin="0,12,0,0">
+        <StackPanel>
+          <Grid>
+            <StackPanel>
+              <TextBlock Text="THEME" Style="{StaticResource Text.Section}" Margin="0,0,0,4" />
+              <TextBlock Text="Six glass palettes. Every surface, accent and the ambient layer reskins instantly."
+                         Style="{StaticResource Text.Muted}" FontSize="11" Margin="0,0,0,12" />
+            </StackPanel>
+            <TextBlock Text="{Binding ThemeName}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                       FontFamily="{StaticResource Font.Mono}" FontSize="10"
+                       Foreground="{DynamicResource Brush.Silver}" />
+          </Grid>
+          <ListBox ItemsSource="{Binding Themes}" SelectedItem="{Binding CurrentTheme, Mode=TwoWay}"
+                   Background="Transparent" BorderThickness="0" Padding="0">
+            <ListBox.ItemsPanel>
+              <ItemsPanelTemplate>
+                <UniformGrid Columns="3" />
+              </ItemsPanelTemplate>
+            </ListBox.ItemsPanel>
+            <ListBox.ItemContainerStyle>
+              <Style TargetType="ListBoxItem">
+                <Setter Property="Margin" Value="0,0,10,10" />
+                <Setter Property="Focusable" Value="False" />
+                <Setter Property="Template">
+                  <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                      <Border x:Name="Tile" Background="{DynamicResource Brush.Glass}"
+                              BorderBrush="{DynamicResource Brush.BorderGlass}" BorderThickness="1"
+                              CornerRadius="8" Padding="12,10">
+                        <ContentPresenter />
+                      </Border>
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                          <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource Brush.BorderHover}" />
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                          <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource Brush.Silver}" />
+                        </Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                  </Setter.Value>
+                </Setter>
+              </Style>
+            </ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <StackPanel>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <Border Width="34" Height="16" CornerRadius="4" Background="{Binding Backdrop}"
+                            BorderBrush="{DynamicResource Brush.BorderGlass}" BorderThickness="1" />
+                    <Border Width="34" Height="16" CornerRadius="4" Background="{Binding Glass}"
+                            BorderBrush="{DynamicResource Brush.BorderGlass}" BorderThickness="1" Margin="5,0,0,0" />
+                    <Border Width="18" Height="16" CornerRadius="4" Background="{Binding Accent}" Margin="5,0,0,0" />
+                  </StackPanel>
+                  <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold"
+                             Foreground="{DynamicResource Brush.TextPrimary}" />
+                  <TextBlock Text="{Binding Tagline}" FontSize="9.5" Margin="0,2,0,0"
+                             Foreground="{DynamicResource Brush.TextMuted}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Card}" Padding="18" Margin="0,12,0,0">
+        <StackPanel>
+          <TextBlock Text="APPEARANCE" Style="{StaticResource Text.Section}" Margin="0,0,0,10" />
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,18,0">
+              <TextBlock Text="Decorative motion" Style="{StaticResource Text.Body}" FontSize="12.5" />
+              <TextBlock Text="{Binding MotionHint}" Style="{StaticResource Text.Muted}" FontSize="11"
+                         Margin="0,3,0,0" MaxWidth="520" />
+            </StackPanel>
+            <CheckBox Grid.Column="1" Style="{StaticResource Switch}"
+                      IsChecked="{Binding DecorativeMotion, Mode=TwoWay}"
+                      ToolTip="Enable ambient bands, entrance transitions and hover shimmer" />
+          </Grid>
+          <Grid Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Margin="0,0,18,0">
+              <TextBlock Text="Falling snow" Style="{StaticResource Text.Body}" FontSize="12.5" />
+              <TextBlock Text="{Binding SnowfallHint}" Style="{StaticResource Text.Muted}" FontSize="11"
+                         Margin="0,3,0,0" MaxWidth="520" />
+            </StackPanel>
+            <CheckBox Grid.Column="1" Style="{StaticResource Switch}"
+                      IsChecked="{Binding Snowfall, Mode=TwoWay}"
+                      ToolTip="Drift snowflakes behind the glass surfaces" />
+          </Grid>
+          <Border Style="{StaticResource Chip}" HorizontalAlignment="Left" Margin="0,12,0,0">
+            <TextBlock Text="REDUCED MOTION · SYSTEM MANAGED" Style="{StaticResource Text.Chip}" FontSize="8.5"
+                       Foreground="{DynamicResource Brush.TextMuted}" />
+          </Border>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Card}" Padding="18" Margin="0,12,0,0">
+        <StackPanel>
+          <TextBlock Text="WORKSPACE DATA" Style="{StaticResource Text.Section}" Margin="0,0,0,10" />
+          <TextBlock Text="{Binding DataFolder}" FontFamily="{StaticResource Font.Mono}" FontSize="11"
+                     Foreground="{DynamicResource Brush.TextSecondary}" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <Button Style="{StaticResource Btn.Ghost}" Command="{Binding OpenDataFolderCommand}" Margin="0,0,8,0">
+              <TextBlock Text="Open settings folder" FontSize="11.5" Foreground="{DynamicResource Brush.TextPrimary}" />
+            </Button>
+            <Button Style="{StaticResource Btn.Ghost}" Command="{Binding OpenBackupsCommand}">
+              <TextBlock Text="Open backups" FontSize="11.5" Foreground="{DynamicResource Brush.TextPrimary}" />
+            </Button>
+          </StackPanel>
+          <TextBlock Text="{Binding StatusLine}" Style="{StaticResource Text.Muted}" FontSize="11" Margin="0,10,0,0" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
