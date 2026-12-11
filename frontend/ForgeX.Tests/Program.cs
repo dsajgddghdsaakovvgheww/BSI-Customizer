@@ -561,17 +561,17 @@ Item {
         import QtQuick 2.15
         ApplicationWindow {
             id: root
-            property int pSidebarWidth: 298
+            property int pSidebarWidth: 32
             property int pBorderWidth: 2
             text: "pSidebarWidth: 9999"
         }
         """;
         var pscan = AppearanceCatalog.Scan(plr, ":/plr.qml");
         Check("appearance plr scan", pscan.Ok && pscan.Tokens.Count == 2 &&
-            pscan.Tokens.Any(t => t.Path == "root.pSidebarWidth" && t.Value == 298));
+            pscan.Tokens.Any(t => t.Path == "root.pSidebarWidth" && t.Value == 32));
         var plrText = AppearanceCatalog.Apply(plr, ":/plr.qml",
-            new[] { ("root.pSidebarWidth", 320) }, out _);
-        Check("appearance plr apply", plrText != null && plrText.Contains("pSidebarWidth: 320") &&
+            new[] { ("root.pSidebarWidth", 48) }, out _);
+        Check("appearance plr apply", plrText != null && plrText.Contains("pSidebarWidth: 48") &&
             plrText.Contains("pSidebarWidth: 9999"));
     }
 
