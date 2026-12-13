@@ -117,7 +117,7 @@ public static class ThemeService
             "#FF221A1D", "#FF5E4E55", "#FF8D7B83",
             "#FF9B4D64", "#FFC06B84", "#1F9B4D64",
             "#FF2F8B62", "#FFB27A22", "#FFC2403A",
-            "#FFFFFFFF", "#B8FFFFFF",
+            "#FF201419", "#B8FFFFFF",
             "#D9FFFFFF", "#B3FFFFFF", "#99FFFFFF",
             "#FFFFFDFB", "#FFF3E9E4", "#FFE6D8D1",
             "#FFFFFBF8", "#FFF8F0EB", "#FFF1E6E0",

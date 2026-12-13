@@ -532,7 +532,8 @@
       <Setter.Value>
         <ControlTemplate TargetType="CheckBox">
           <Grid Background="Transparent" RenderTransformOrigin="0.5,0.5">
-            <Border x:Name="Track" Background="#1AFFFFFF" BorderBrush="#26FFFFFF"
+            <Border x:Name="Track" Background="{DynamicResource Brush.BorderGlass}"
+                    BorderBrush="{DynamicResource Brush.BorderHover}"
                     BorderThickness="1" CornerRadius="10" RenderTransformOrigin="0.5,0.5">
               <Border.RenderTransform>
                 <ScaleTransform x:Name="TrackScale" />
@@ -548,7 +549,7 @@
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Track" Property="BorderBrush" Value="#3DFFFFFF" />
+              <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource Brush.BorderFocus}" />
               <Setter TargetName="Knob" Property="Background" Value="{DynamicResource Brush.Platinum}" />
             </Trigger>
             <Trigger Property="IsChecked" Value="True">
@@ -616,13 +617,13 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="Thumb">
-          <Border x:Name="ThumbBd" Background="#24FFFFFF" CornerRadius="3" Margin="3,2" />
+          <Border x:Name="ThumbBd" Background="{DynamicResource Brush.BorderGlass}" CornerRadius="3" Margin="3,2" />
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="ThumbBd" Property="Background" Value="#47FFFFFF" />
+              <Setter TargetName="ThumbBd" Property="Background" Value="{DynamicResource Brush.BorderHover}" />
             </Trigger>
             <Trigger Property="IsDragging" Value="True">
-              <Setter TargetName="ThumbBd" Property="Background" Value="#66FFFFFF" />
+              <Setter TargetName="ThumbBd" Property="Background" Value="{DynamicResource Brush.Silver}" />
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -787,7 +788,7 @@
     <Setter Property="core:Motion.Spotlight" Value="True" />
     <Style.Triggers>
       <Trigger Property="IsMouseOver" Value="True">
-        <Setter Property="BorderBrush" Value="#29FFFFFF" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.BorderHover}" />
       </Trigger>
     </Style.Triggers>
   </Style>
@@ -816,8 +817,8 @@
   </Style>
 
   <Style x:Key="Chip" TargetType="Border">
-    <Setter Property="Background" Value="#0FFFFFFF" />
-    <Setter Property="BorderBrush" Value="#1FFFFFFF" />
+    <Setter Property="Background" Value="{DynamicResource Brush.Hover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Brush.BorderGlass}" />
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="5" />
     <Setter Property="Padding" Value="6,2" />
