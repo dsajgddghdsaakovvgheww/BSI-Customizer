@@ -1,4 +1,4 @@
-#include "enigma_common.h"
+#include "shader_common.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -9,19 +9,19 @@
 CRITICAL_SECTION g_tex_cs;
 volatile LONG    g_tex_hook_reentry = 0;
 
-static enigma_tex_entry_t g_tex_entries[ENIGMA_MAX_TEX_ENTRIES];
-static int                g_tex_buckets[ENIGMA_TEX_HASH_BUCKETS];
+static shader_tex_entry_t g_tex_entries[SHADER_MAX_TEX_ENTRIES];
+static int                g_tex_buckets[SHADER_TEX_HASH_BUCKETS];
 static uint32_t           g_tex_tick = 1;
 
-static enigma_fbo_entry_t g_fbo_table[ENIGMA_MAX_FBO_TRACK];
+static shader_fbo_entry_t g_fbo_table[SHADER_MAX_FBO_TRACK];
 static GLuint             g_bound_draw_fbo = 0;
 static GLuint             g_bound_read_fbo = 0;
 static GLuint             g_bound_tex_2d   = 0;
 
-static GLuint g_del_queue[ENIGMA_QUEUE_CAP];
+static GLuint g_del_queue[SHADER_QUEUE_CAP];
 static int    g_del_head = 0, g_del_tail = 0;
 
-static GLuint g_mud_queue[ENIGMA_QUEUE_CAP];
+static GLuint g_mud_queue[SHADER_QUEUE_CAP];
 static int    g_mud_head = 0, g_mud_tail = 0;
 
 static const GLenum g_unpack_pnames[8] = {
@@ -35,17 +35,17 @@ static const GLenum g_unpack_pnames[8] = {
     GL_UNPACK_IMAGE_HEIGHT
 };
 
-void enigma_tex_init(void)
+void shader_tex_init(void)
 {
     InitializeCriticalSection(&g_tex_cs);
-    enigma_tex_reset_all();
+    shader_tex_reset_all();
 }
 
-void enigma_tex_reset_all(void)
+void shader_tex_reset_all(void)
 {
     EnterCriticalSection(&g_tex_cs);
     memset(g_tex_entries, 0, sizeof(g_tex_entries));
-    for (int i = 0; i < ENIGMA_TEX_HASH_BUCKETS; ++i) {
+    for (int i = 0; i < SHADER_TEX_HASH_BUCKETS; ++i) {
         g_tex_buckets[i] = -1;
     }
     memset(g_fbo_table, 0, sizeof(g_fbo_table));
@@ -61,7 +61,7 @@ void enigma_tex_reset_all(void)
 /* ============================================================================
  * FUN_352cd2d50: Classify GL internal format category
  * ============================================================================ */
-int enigma_classify_internal_fmt(GLenum internal_fmt)
+int shader_classify_internal_fmt(GLenum internal_fmt)
 {
     switch (internal_fmt) {
     case 3:
@@ -81,7 +81,7 @@ int enigma_classify_internal_fmt(GLenum internal_fmt)
 /* ============================================================================
  * FUN_352cd18f0: Identify internal FBO/effect textures so hooks ignore them
  * ============================================================================ */
-int enigma_is_own_texture(GLuint tex)
+int shader_is_own_texture(GLuint tex)
 {
     if (tex == 0) {
         return 0;
@@ -97,7 +97,7 @@ int enigma_is_own_texture(GLuint tex)
 
 static int tex_hash_find_locked(GLuint tex_id)
 {
-    uint32_t bucket = tex_id % ENIGMA_TEX_HASH_BUCKETS;
+    uint32_t bucket = tex_id % SHADER_TEX_HASH_BUCKETS;
     int idx = g_tex_buckets[bucket];
     while (idx >= 0) {
         if (g_tex_entries[idx].used && g_tex_entries[idx].tex_id == tex_id) {
@@ -120,7 +120,7 @@ static int tex_hash_upsert_locked(GLuint tex_id)
     int lru_slot = 0;
     uint32_t lru_tick = 0xFFFFFFFFu;
 
-    for (int i = 0; i < ENIGMA_MAX_TEX_ENTRIES; ++i) {
+    for (int i = 0; i < SHADER_MAX_TEX_ENTRIES; ++i) {
         if (!g_tex_entries[i].used) {
             slot = i;
             break;
@@ -134,7 +134,7 @@ static int tex_hash_upsert_locked(GLuint tex_id)
     if (slot < 0) {
         slot = lru_slot;
         /* Unlink evicted slot from its bucket chain */
-        uint32_t old_bucket = g_tex_entries[slot].tex_id % ENIGMA_TEX_HASH_BUCKETS;
+        uint32_t old_bucket = g_tex_entries[slot].tex_id % SHADER_TEX_HASH_BUCKETS;
         int *pp = &g_tex_buckets[old_bucket];
         while (*pp >= 0) {
             if (*pp == slot) {
@@ -145,7 +145,7 @@ static int tex_hash_upsert_locked(GLuint tex_id)
         }
     }
 
-    uint32_t bucket = tex_id % ENIGMA_TEX_HASH_BUCKETS;
+    uint32_t bucket = tex_id % SHADER_TEX_HASH_BUCKETS;
     memset(&g_tex_entries[slot], 0, sizeof(g_tex_entries[slot]));
     g_tex_entries[slot].tex_id      = tex_id;
     g_tex_entries[slot].used        = 1;
@@ -158,7 +158,7 @@ static int tex_hash_upsert_locked(GLuint tex_id)
 
 static void tex_hash_remove_locked(GLuint tex_id)
 {
-    uint32_t bucket = tex_id % ENIGMA_TEX_HASH_BUCKETS;
+    uint32_t bucket = tex_id % SHADER_TEX_HASH_BUCKETS;
     int *pp = &g_tex_buckets[bucket];
     while (*pp >= 0) {
         int idx = *pp;
@@ -172,13 +172,13 @@ static void tex_hash_remove_locked(GLuint tex_id)
     }
 }
 
-void enigma_enqueue_deleted_tex(GLuint tex)
+void shader_enqueue_deleted_tex(GLuint tex)
 {
     if (tex == 0) {
         return;
     }
     EnterCriticalSection(&g_tex_cs);
-    int next = (g_del_tail + 1) % ENIGMA_QUEUE_CAP;
+    int next = (g_del_tail + 1) % SHADER_QUEUE_CAP;
     if (next != g_del_head) {
         g_del_queue[g_del_tail] = tex;
         g_del_tail = next;
@@ -187,17 +187,17 @@ void enigma_enqueue_deleted_tex(GLuint tex)
     LeaveCriticalSection(&g_tex_cs);
 }
 
-void enigma_flush_tex_queues(void)
+void shader_flush_tex_queues(void)
 {
     EnterCriticalSection(&g_tex_cs);
     while (g_del_head != g_del_tail) {
         GLuint tex = g_del_queue[g_del_head];
-        g_del_head = (g_del_head + 1) % ENIGMA_QUEUE_CAP;
+        g_del_head = (g_del_head + 1) % SHADER_QUEUE_CAP;
         tex_hash_remove_locked(tex);
     }
     while (g_mud_head != g_mud_tail) {
         (void)g_mud_queue[g_mud_head];
-        g_mud_head = (g_mud_head + 1) % ENIGMA_QUEUE_CAP;
+        g_mud_head = (g_mud_head + 1) % SHADER_QUEUE_CAP;
     }
     LeaveCriticalSection(&g_tex_cs);
 }
@@ -205,9 +205,9 @@ void enigma_flush_tex_queues(void)
 /* ============================================================================
  * FUN_352cd52b0 / 54d0: Track FBO & attached color/depth textures
  * ============================================================================ */
-void enigma_track_bound_fbo_tex(GLenum target, GLenum attachment, GLuint tex)
+void shader_track_bound_fbo_tex(GLenum target, GLenum attachment, GLuint tex)
 {
-    if (enigma_is_own_texture(tex)) {
+    if (shader_is_own_texture(tex)) {
         return;
     }
 
@@ -215,7 +215,7 @@ void enigma_track_bound_fbo_tex(GLenum target, GLenum attachment, GLuint tex)
     GLuint fbo = (target == GL_READ_FRAMEBUFFER) ? g_bound_read_fbo : g_bound_draw_fbo;
     if (fbo != 0) {
         int slot = -1;
-        for (int i = 0; i < ENIGMA_MAX_FBO_TRACK; ++i) {
+        for (int i = 0; i < SHADER_MAX_FBO_TRACK; ++i) {
             if (g_fbo_table[i].used && g_fbo_table[i].fbo == fbo) {
                 slot = i;
                 break;
@@ -281,7 +281,7 @@ static int source_is_ui_overlay(const uint8_t *px, int w, int h, int bpp)
 }
 
 /* Downscale divisor: texlevel (1..4) wins, potatolvl (1..3) is the fallback. */
-static int texmud_divisor(const enigma_settings_t *st)
+static int texmud_divisor(const shader_settings_t *st)
 {
     int level;
     if (st->texlevel >= 1 && st->texlevel <= 4) {
@@ -300,7 +300,7 @@ static int tex_is_render_target_locked(GLuint tex)
     if (tex == 0) {
         return 0;
     }
-    for (int i = 0; i < ENIGMA_MAX_FBO_TRACK; ++i) {
+    for (int i = 0; i < SHADER_MAX_FBO_TRACK; ++i) {
         if (!g_fbo_table[i].used) {
             continue;
         }
@@ -459,7 +459,7 @@ static const void *maybe_apply_texmud(GLenum target, GLint level, GLsizei w, GLs
     if (target != GL_TEXTURE_2D || level != 0 || !pixels || type != GL_UNSIGNED_BYTE) {
         return pixels;
     }
-    if (g_bound_tex_2d == 0 || enigma_is_own_texture(g_bound_tex_2d)) {
+    if (g_bound_tex_2d == 0 || shader_is_own_texture(g_bound_tex_2d)) {
         return pixels;
     }
 
@@ -472,8 +472,8 @@ static const void *maybe_apply_texmud(GLenum target, GLint level, GLsizei w, GLs
         return pixels;
     }
 
-    enigma_settings_t st;
-    enigma_snapshot_settings(&st);
+    shader_settings_t st;
+    shader_snapshot_settings(&st);
     if (!st.potato) {
         return pixels;
     }
@@ -516,7 +516,7 @@ static void tex_image_2d_impl(int slot, GLenum target, GLint level, GLint intern
     }
     if (InterlockedIncrement(&g_tex_hook_reentry) == 1 && target == GL_TEXTURE_2D && level == 0) {
         ++g_stats.tex_hooked;
-        if (!enigma_is_own_texture(g_bound_tex_2d) && g_bound_tex_2d != 0) {
+        if (!shader_is_own_texture(g_bound_tex_2d) && g_bound_tex_2d != 0) {
             EnterCriticalSection(&g_tex_cs);
             int idx = tex_hash_upsert_locked(g_bound_tex_2d);
             g_tex_entries[idx].width        = width;
@@ -627,7 +627,7 @@ static void delete_textures_impl(int slot, GLsizei n, const GLuint *textures)
 {
     if (textures && n > 0) {
         for (GLsizei i = 0; i < n; ++i) {
-            enigma_enqueue_deleted_tex(textures[i]);
+            shader_enqueue_deleted_tex(textures[i]);
         }
     }
     PFN_glDeleteTextures_fn orig = (PFN_glDeleteTextures_fn)g_hooks[slot].original;
@@ -666,7 +666,7 @@ void APIENTRY hook_glBindFramebuffer(GLenum target, GLuint framebuffer)
 void APIENTRY hook_glFramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget, GLuint texture, GLint level)
 {
     if (textarget == GL_TEXTURE_2D && level == 0) {
-        enigma_track_bound_fbo_tex(target, attachment, texture);
+        shader_track_bound_fbo_tex(target, attachment, texture);
     }
     PFN_glFramebufferTexture2D orig = (PFN_glFramebufferTexture2D)g_hooks[8].original;
     if (orig) {
@@ -677,7 +677,7 @@ void APIENTRY hook_glFramebufferTexture2D(GLenum target, GLenum attachment, GLen
 void APIENTRY hook_glFramebufferTextureLayer(GLenum target, GLenum attachment, GLuint texture, GLint level, GLint layer)
 {
     if (level == 0 && layer == 0) {
-        enigma_track_bound_fbo_tex(target, attachment, texture);
+        shader_track_bound_fbo_tex(target, attachment, texture);
     }
     PFN_glFramebufferTextureLayer_fn orig = (PFN_glFramebufferTextureLayer_fn)g_hooks[9].original;
     if (orig) {
@@ -688,7 +688,7 @@ void APIENTRY hook_glFramebufferTextureLayer(GLenum target, GLenum attachment, G
 void APIENTRY hook_glFramebufferTexture(GLenum target, GLenum attachment, GLuint texture, GLint level)
 {
     if (level == 0) {
-        enigma_track_bound_fbo_tex(target, attachment, texture);
+        shader_track_bound_fbo_tex(target, attachment, texture);
     }
     PFN_glFramebufferTexture_fn orig = (PFN_glFramebufferTexture_fn)g_hooks[10].original;
     if (orig) {

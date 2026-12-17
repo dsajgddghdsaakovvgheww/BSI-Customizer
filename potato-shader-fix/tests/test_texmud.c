@@ -1,4 +1,4 @@
-#include "enigma_common.h"
+#include "shader_common.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,18 +12,18 @@ void glGetIntegerv(GLenum pname, GLint *out)
 }
 void glPixelStorei(GLenum pname, GLint value) { (void)pname; (void)value; }
 
-/* ---- externs normally owned by enigma_main.c / enigma_config.c ---------- */
+/* ---- externs normally owned by shader_main.c / shader_config.c ---------- */
 volatile LONG g_texmud_active = 0;
-enigma_hook_slot_t g_hooks[ENIGMA_HOOK_COUNT];
-enigma_render_stats_t g_stats;
-enigma_gl_procs_t g_gl;
+shader_hook_slot_t g_hooks[SHADER_HOOK_COUNT];
+shader_render_stats_t g_stats;
+shader_gl_procs_t g_gl;
 GLuint g_tex_scene, g_tex_prev, g_tex_flow_a, g_tex_flow_b,
        g_tex_bloom_a, g_tex_bloom_b, g_tex_watermark;
 
-static enigma_settings_t g_test_settings;
-void enigma_snapshot_settings(enigma_settings_t *out) { *out = g_test_settings; }
+static shader_settings_t g_test_settings;
+void shader_snapshot_settings(shader_settings_t *out) { *out = g_test_settings; }
 
-#include "enigma_tex.c"
+#include "shader_tex.c"
 
 /* ---- helpers ------------------------------------------------------------ */
 static uint8_t *make_scene(int w, int h, int transparent_percent)

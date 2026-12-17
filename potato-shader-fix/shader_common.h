@@ -1,5 +1,5 @@
-#ifndef ENIGMA_COMMON_H
-#define ENIGMA_COMMON_H
+#ifndef SHADER_COMMON_H
+#define SHADER_COMMON_H
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -18,18 +18,18 @@ extern "C" {
 /* ============================================================================
  * Build & Protocol Identity
  * ============================================================================ */
-#define ENIGMA_PROTOCOL_VERSION   2
-#define ENIGMA_BUILD_TAG          "R100"
-#define ENIGMA_INI_PATH           "C:\\ProgramData\\enigma.ini"
-#define ENIGMA_FXDUMP_PATH        "C:\\ProgramData\\enigma_fx.txt"
-#define ENIGMA_EXCLUSIVE_DLL      "Exclusive_44bfafa8.dll"
-#define ENIGMA_MAX_TEX_ENTRIES    512
-#define ENIGMA_TEX_HASH_BUCKETS   256
-#define ENIGMA_MAX_FBO_TRACK      128
-#define ENIGMA_QUEUE_CAP          128
-#define ENIGMA_MAX_LOG_DEDUP      128
-#define ENIGMA_HOOK_COUNT         17
-#define ENIGMA_GPU_TIMER_RING     8
+#define SHADER_PROTOCOL_VERSION   2
+#define SHADER_BUILD_TAG          "R100"
+#define SHADER_INI_PATH           "C:\\ProgramData\\shader.ini"
+#define SHADER_FXDUMP_PATH        "C:\\ProgramData\\shader_fx.txt"
+#define SHADER_EXCLUSIVE_DLL      "Exclusive_44bfafa8.dll"
+#define SHADER_MAX_TEX_ENTRIES    512
+#define SHADER_TEX_HASH_BUCKETS   256
+#define SHADER_MAX_FBO_TRACK      128
+#define SHADER_QUEUE_CAP          128
+#define SHADER_MAX_LOG_DEDUP      128
+#define SHADER_HOOK_COUNT         17
+#define SHADER_GPU_TIMER_RING     8
 
 /* ============================================================================
  * OpenGL Extension Constants (not in Win32 GL/gl.h 1.1)
@@ -192,7 +192,7 @@ typedef char      GLchar;
 /* ============================================================================
  * Settings Struct (matches 0x352cee0a0..0x352cee0fc, 96 bytes)
  * ============================================================================ */
-typedef struct enigma_settings_s {
+typedef struct shader_settings_s {
     int   preset;           /* +0x00: 0..6 (0=COMPETITIVE,1=CINEMATIC,2=VIBRANT,3=NIGHT,4=CLEAN,5=FILMIC,6=CUSTOM) */
     float sat;              /* +0x04: [0.50, 2.00] default 1.30 */
     float con;              /* +0x08: [0.50, 2.00] default 1.10 */
@@ -217,24 +217,24 @@ typedef struct enigma_settings_s {
     float motion_amt;       /* +0x54: [0.00, 1.00] default 0.35 */
     int   adaptive;         /* +0x58: 0/1 */
     float fx_budget;        /* +0x5c: [0.25, 8.00] default 2.00 */
-} enigma_settings_t;
+} shader_settings_t;
 
 /* ============================================================================
  * Hook Table Slot (matches 0x352cee1a0, stride 0x50 bytes)
  * ============================================================================ */
-typedef struct enigma_hook_slot_s {
+typedef struct shader_hook_slot_s {
     void       *target;
     const char *module_name;
     const char *proc_name;
     void       *detour;
     void       *original;
     int         enabled;
-} enigma_hook_slot_t;
+} shader_hook_slot_t;
 
 /* ============================================================================
  * Texture & FBO Tracking Structs
  * ============================================================================ */
-typedef struct enigma_tex_entry_s {
+typedef struct shader_tex_entry_s {
     GLuint   tex_id;
     int      bucket_next;
     int      used;
@@ -244,20 +244,20 @@ typedef struct enigma_tex_entry_s {
     GLsizei  height;
     GLenum   internal_fmt;
     uint32_t touch_tick;
-} enigma_tex_entry_t;
+} shader_tex_entry_t;
 
-typedef struct enigma_fbo_entry_s {
+typedef struct shader_fbo_entry_s {
     int    used;
     GLuint fbo;
     GLuint color0_tex;
     GLuint depth_tex;
     int    flags;
-} enigma_fbo_entry_t;
+} shader_fbo_entry_t;
 
 /* ============================================================================
  * Exclusive Policy DLL Interop (Exclusive_44bfafa8.dll)
  * ============================================================================ */
-typedef struct enigma_policy_state_s {
+typedef struct shader_policy_state_s {
     uint32_t size;        /* 0x20 */
     int32_t  tier;        /* 0..3 */
     int32_t  over_streak;
@@ -265,11 +265,11 @@ typedef struct enigma_policy_state_s {
     int32_t  samples;
     int32_t  reserved;
     double   ema_us;
-} enigma_policy_state_t;
+} shader_policy_state_t;
 
-typedef int (__cdecl *pfn_EnigmaPolicyVersion)(void);
-typedef int (__cdecl *pfn_EnigmaPolicyStep)(
-    enigma_policy_state_t *state,
+typedef int (__cdecl *pfn_ShaderPolicyVersion)(void);
+typedef int (__cdecl *pfn_ShaderPolicyStep)(
+    shader_policy_state_t *state,
     int elapsed_us,
     int budget_us,
     int enable
@@ -337,7 +337,7 @@ typedef void   (APIENTRY *PFN_glFramebufferTexture_fn)(GLenum target, GLenum att
 typedef BOOL   (WINAPI   *PFN_wglSwapBuffers_fn)(HDC hdc);
 typedef BOOL   (WINAPI   *PFN_wglDeleteContext_fn)(HGLRC hglrc);
 
-typedef struct enigma_gl_procs_s {
+typedef struct shader_gl_procs_s {
     PFN_glCreateShader          CreateShader;
     PFN_glShaderSource          ShaderSource;
     PFN_glCompileShader         CompileShader;
@@ -386,12 +386,12 @@ typedef struct enigma_gl_procs_s {
     PFN_glGetQueryObjectiv      GetQueryObjectiv;
     PFN_glGetTexImage           GetTexImage;
     PFN_glGetnTexImage          GetnTexImage;
-} enigma_gl_procs_t;
+} shader_gl_procs_t;
 
 /* ============================================================================
  * Saved GL State Snapshot (for non-destructive FBO/post-FX pass)
  * ============================================================================ */
-typedef struct enigma_gl_state_s {
+typedef struct shader_gl_state_s {
     GLint     prog;
     GLint     vao;
     GLint     vbo;
@@ -415,12 +415,12 @@ typedef struct enigma_gl_state_s {
     GLboolean stencil_enabled;
     GLboolean srgb_enabled;
     GLboolean dither_enabled;
-} enigma_gl_state_t;
+} shader_gl_state_t;
 
 /* ============================================================================
  * Render Telemetry Counters
  * ============================================================================ */
-typedef struct enigma_render_stats_s {
+typedef struct shader_render_stats_s {
     uint64_t callbacks;
     uint64_t tex_hooked;
     uint64_t tex_mudded;
@@ -439,14 +439,14 @@ typedef struct enigma_render_stats_s {
     float    eff_bloom_scale;
     int      shaders_ready;
     int      gpu_timer_ready;
-} enigma_render_stats_t;
+} shader_render_stats_t;
 
 /* ============================================================================
  * Global State (extern declarations)
  * ============================================================================ */
 extern HMODULE               g_self_module;
 extern SRWLOCK               g_settings_lock;
-extern enigma_settings_t     g_settings;
+extern shader_settings_t     g_settings;
 extern char                  g_preset_name[32];
 extern volatile LONG         g_unload_requested;
 extern volatile LONG         g_shaders_enabled;
@@ -467,14 +467,14 @@ extern HANDLE                g_settings_thread;
 extern CRITICAL_SECTION      g_log_cs;
 extern CRITICAL_SECTION      g_tex_cs;
 
-extern enigma_gl_procs_t     g_gl;
-extern enigma_hook_slot_t    g_hooks[ENIGMA_HOOK_COUNT];
-extern enigma_render_stats_t g_stats;
+extern shader_gl_procs_t     g_gl;
+extern shader_hook_slot_t    g_hooks[SHADER_HOOK_COUNT];
+extern shader_render_stats_t g_stats;
 
 /* Policy module */
 extern HMODULE                 g_policy_dll;
-extern pfn_EnigmaPolicyVersion g_policy_version_fn;
-extern pfn_EnigmaPolicyStep    g_policy_step_fn;
+extern pfn_ShaderPolicyVersion g_policy_version_fn;
+extern pfn_ShaderPolicyStep    g_policy_step_fn;
 
 /* Shader programs, FBOs, textures, VAOs/VBOs, uniforms */
 extern GLuint g_quad_vbo;
@@ -523,7 +523,7 @@ extern GLint  g_gather_a_pos, g_gather_a_uv, g_gather_u_curr, g_gather_u_flow, g
 extern GLint  g_wm_a_pos, g_wm_a_uv, g_wm_u_tex, g_wm_u_rect, g_wm_u_quad, g_wm_u_time, g_wm_u_alpha;
 
 /* GPU timer ring */
-extern GLuint   g_gpu_queries[ENIGMA_GPU_TIMER_RING];
+extern GLuint   g_gpu_queries[SHADER_GPU_TIMER_RING];
 extern int      g_gpu_query_head;
 extern int      g_gpu_query_active;
 extern uint64_t g_last_gpu_ns;
@@ -532,31 +532,31 @@ extern uint64_t g_last_gpu_ns;
  * Module APIs
  * ============================================================================ */
 
-/* enigma_config.c */
-BOOL enigma_build_data_path(wchar_t *out_path, size_t cch, const wchar_t *ext);
-void enigma_write_status(const char *state_str);
-void enigma_log(const char *fmt, ...);
-void enigma_write_render(void);
-void enigma_reload_ini(void);
-void enigma_snapshot_settings(enigma_settings_t *out);
-void enigma_apply_tweaks(int sensi, int smooth);
-void enigma_restore_tweaks(void);
+/* shader_config.c */
+BOOL shader_build_data_path(wchar_t *out_path, size_t cch, const wchar_t *ext);
+void shader_write_status(const char *state_str);
+void shader_log(const char *fmt, ...);
+void shader_write_render(void);
+void shader_reload_ini(void);
+void shader_snapshot_settings(shader_settings_t *out);
+void shader_apply_tweaks(int sensi, int smooth);
+void shader_restore_tweaks(void);
 
-/* enigma_s1_license.c */
-__declspec(dllexport) int __cdecl EnigmaS1OnlineVerdict(void);
-void        enigma_s1_init(void);
-void        enigma_s1_shutdown(void);
-int         enigma_s1_is_active(void);
-const char *enigma_s1_state_str(void);
+/* shader_s1_license.c */
+__declspec(dllexport) int __cdecl ShaderS1OnlineVerdict(void);
+void        shader_s1_init(void);
+void        shader_s1_shutdown(void);
+int         shader_s1_is_active(void);
+const char *shader_s1_state_str(void);
 
-/* enigma_tex.c */
-void enigma_tex_init(void);
-void enigma_tex_reset_all(void);
-int  enigma_classify_internal_fmt(GLenum internal_fmt);
-int  enigma_is_own_texture(GLuint tex);
-void enigma_enqueue_deleted_tex(GLuint tex);
-void enigma_flush_tex_queues(void);
-void enigma_track_bound_fbo_tex(GLenum target, GLenum attachment, GLuint tex);
+/* shader_tex.c */
+void shader_tex_init(void);
+void shader_tex_reset_all(void);
+int  shader_classify_internal_fmt(GLenum internal_fmt);
+int  shader_is_own_texture(GLuint tex);
+void shader_enqueue_deleted_tex(GLuint tex);
+void shader_flush_tex_queues(void);
+void shader_track_bound_fbo_tex(GLenum target, GLenum attachment, GLuint tex);
 
 void APIENTRY hook_glTexImage2D_0(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void *pixels);
 void APIENTRY hook_glTexImage2D_1(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void *pixels);
@@ -573,23 +573,23 @@ void APIENTRY hook_glFramebufferTexture(GLenum target, GLenum attachment, GLuint
 void APIENTRY hook_glCompressedTexImage2D(GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const void *data);
 void APIENTRY hook_glCompressedTexSubImage2D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const void *data);
 
-/* enigma_fx.c */
-void  *enigma_resolve_gl_proc(const char *name);
-GLuint enigma_compile_program(const char *tag, const char *vs_src, const char *fs_src);
-BOOL   enigma_alloc_fbo_tex(GLuint *fbo, GLuint *tex, int w, int h);
-void   enigma_draw_quad(GLint a_pos, GLint a_uv);
-void   enigma_save_gl_state(enigma_gl_state_t *st);
-void   enigma_restore_gl_state(const enigma_gl_state_t *st);
-void   enigma_destroy_gl_resources(void);
-void   enigma_init_gl_pipeline(HDC hdc, HGLRC ctx);
-void   enigma_render_fx_pass(HDC hdc, HGLRC ctx);
+/* shader_fx.c */
+void  *shader_resolve_gl_proc(const char *name);
+GLuint shader_compile_program(const char *tag, const char *vs_src, const char *fs_src);
+BOOL   shader_alloc_fbo_tex(GLuint *fbo, GLuint *tex, int w, int h);
+void   shader_draw_quad(GLint a_pos, GLint a_uv);
+void   shader_save_gl_state(shader_gl_state_t *st);
+void   shader_restore_gl_state(const shader_gl_state_t *st);
+void   shader_destroy_gl_resources(void);
+void   shader_init_gl_pipeline(HDC hdc, HGLRC ctx);
+void   shader_render_fx_pass(HDC hdc, HGLRC ctx);
 
-/* enigma_main.c */
-int  enigma_install_hook(int slot, void *target, const char *mod_name, const char *proc_name, void *detour);
-void enigma_remove_all_hooks(void);
+/* shader_main.c */
+int  shader_install_hook(int slot, void *target, const char *mod_name, const char *proc_name, void *detour);
+void shader_remove_all_hooks(void);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* ENIGMA_COMMON_H */
+#endif /* SHADER_COMMON_H */

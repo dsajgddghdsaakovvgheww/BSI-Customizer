@@ -1,4 +1,4 @@
-#include "enigma_common.h"
+#include "shader_common.h"
 
 #include <mmsystem.h>
 #include <stdio.h>
@@ -12,7 +12,7 @@
  * ============================================================================ */
 SRWLOCK g_settings_lock = SRWLOCK_INIT;
 
-enigma_settings_t g_settings = {
+shader_settings_t g_settings = {
     .preset         = 0,
     .sat            = 1.3f,
     .con            = 1.1f,
@@ -43,14 +43,14 @@ char          g_preset_name[32]   = "COMPETITIVE";
 volatile LONG g_unload_requested  = 0;
 volatile LONG g_shaders_enabled   = 1;
 /* Watermark removed: the switch exists only for link compatibility and
-   is forced off by enigma_reload_ini(). */
+   is forced off by shader_reload_ini(). */
 volatile LONG g_watermark_enabled = 0;
 volatile LONG g_fxdump_enabled    = 0;
 volatile LONG g_texmud_active     = 0;
 volatile LONG g_tweaks_applied    = 0;
 
 CRITICAL_SECTION      g_log_cs;
-enigma_render_stats_t g_stats = {0};
+shader_render_stats_t g_stats = {0};
 
 static int g_saved_mouse[3]     = {0};
 static int g_has_saved_mouse    = 0;
@@ -72,9 +72,9 @@ static int clampi(int v, int lo, int hi)
 }
 
 /* ============================================================================
- * FUN_352cd31c0: Build path %ProgramData%\enigma\core-<pid>.<ext>
+ * FUN_352cd31c0: Build path %ProgramData%\shader\core-<pid>.<ext>
  * ============================================================================ */
-BOOL enigma_build_data_path(wchar_t *out_path, size_t cch, const wchar_t *ext)
+BOOL shader_build_data_path(wchar_t *out_path, size_t cch, const wchar_t *ext)
 {
     wchar_t prog_data[MAX_PATH];
     DWORD n;
@@ -89,11 +89,11 @@ BOOL enigma_build_data_path(wchar_t *out_path, size_t cch, const wchar_t *ext)
     }
 
     wchar_t dir_path[MAX_PATH];
-    _snwprintf(dir_path, MAX_PATH, L"%ls\\enigma", prog_data);
+    _snwprintf(dir_path, MAX_PATH, L"%ls\\shader", prog_data);
     dir_path[MAX_PATH - 1] = L'\0';
     CreateDirectoryW(dir_path, NULL);
 
-    _snwprintf(out_path, cch, L"%ls\\enigma\\core-%lu.%ls",
+    _snwprintf(out_path, cch, L"%ls\\shader\\core-%lu.%ls",
                prog_data, (unsigned long)GetCurrentProcessId(), ext);
     out_path[cch - 1] = L'\0';
     return TRUE;
@@ -102,7 +102,7 @@ BOOL enigma_build_data_path(wchar_t *out_path, size_t cch, const wchar_t *ext)
 /* ============================================================================
  * FUN_352cd3280: Atomic write of core-<pid>.status via .tmp + MoveFileExW
  * ============================================================================ */
-void enigma_write_status(const char *state_str)
+void shader_write_status(const char *state_str)
 {
     wchar_t final_path[MAX_PATH];
     wchar_t tmp_path[MAX_PATH];
@@ -112,7 +112,7 @@ void enigma_write_status(const char *state_str)
     if (!state_str) {
         state_str = "unknown";
     }
-    if (!enigma_build_data_path(final_path, MAX_PATH, L"status")) {
+    if (!shader_build_data_path(final_path, MAX_PATH, L"status")) {
         return;
     }
     _snwprintf(tmp_path, MAX_PATH, L"%ls.tmp", final_path);
@@ -120,8 +120,8 @@ void enigma_write_status(const char *state_str)
 
     len = _snprintf(buf, sizeof(buf),
                     "protocol=%d\nbuild=%s\nfx=%d\npid=%lu\nstate=%s\n",
-                    ENIGMA_PROTOCOL_VERSION,
-                    ENIGMA_BUILD_TAG,
+                    SHADER_PROTOCOL_VERSION,
+                    SHADER_BUILD_TAG,
                     g_shaders_enabled ? 1 : 0,
                     (unsigned long)GetCurrentProcessId(),
                     state_str);
@@ -143,7 +143,7 @@ void enigma_write_status(const char *state_str)
 /* ============================================================================
  * FUN_352cd33d0: Timestamped line logger to core-<pid>.log
  * ============================================================================ */
-void enigma_log(const char *fmt, ...)
+void shader_log(const char *fmt, ...)
 {
     char    msg[768];
     char    line[832];
@@ -166,7 +166,7 @@ void enigma_log(const char *fmt, ...)
     }
 
     EnterCriticalSection(&g_log_cs);
-    if (enigma_build_data_path(log_path, MAX_PATH, L"log")) {
+    if (shader_build_data_path(log_path, MAX_PATH, L"log")) {
         HANDLE hFile = CreateFileW(log_path, FILE_APPEND_DATA,
                                    FILE_SHARE_READ | FILE_SHARE_WRITE,
                                    NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -182,13 +182,13 @@ void enigma_log(const char *fmt, ...)
 /* ============================================================================
  * FUN_352cd3c30: Atomic write of core-<pid>.render telemetry
  * ============================================================================ */
-void enigma_write_render(void)
+void shader_write_render(void)
 {
     wchar_t final_path[MAX_PATH];
     wchar_t tmp_path[MAX_PATH];
     char    buf[1024];
 
-    if (!enigma_build_data_path(final_path, MAX_PATH, L"render")) {
+    if (!shader_build_data_path(final_path, MAX_PATH, L"render")) {
         return;
     }
     _snwprintf(tmp_path, MAX_PATH, L"%ls.tmp", final_path);
@@ -253,7 +253,7 @@ void enigma_write_render(void)
 /* ============================================================================
  * FUN_352cd1a80: Lock-guarded thread-safe snapshot of g_settings
  * ============================================================================ */
-void enigma_snapshot_settings(enigma_settings_t *out)
+void shader_snapshot_settings(shader_settings_t *out)
 {
     if (!out) {
         return;
@@ -264,14 +264,14 @@ void enigma_snapshot_settings(enigma_settings_t *out)
 }
 
 /* ============================================================================
- * FUN_352cd1ff0: Reload configuration & presets from C:\ProgramData\enigma.ini
+ * FUN_352cd1ff0: Reload configuration & presets from C:\ProgramData\shader.ini
  * ============================================================================ */
-void enigma_reload_ini(void)
+void shader_reload_ini(void)
 {
-    enigma_settings_t cur;
-    enigma_snapshot_settings(&cur);
+    shader_settings_t cur;
+    shader_snapshot_settings(&cur);
 
-    FILE *fp = fopen(ENIGMA_INI_PATH, "r");
+    FILE *fp = fopen(SHADER_INI_PATH, "r");
     if (!fp) {
         return;
     }
@@ -426,7 +426,7 @@ void enigma_reload_ini(void)
     (void)texmud;
     InterlockedExchange(&g_texmud_active, (potato != 0) ? 1 : 0);
     /* Watermark removed: never enabled, regardless of the INI or any other
-       writer. The FX pass in enigma_fx.c draws nothing while this is 0. */
+       writer. The FX pass in shader_fx.c draws nothing while this is 0. */
     InterlockedExchange(&g_watermark_enabled, 0);
     ReleaseSRWLockExclusive(&g_settings_lock);
 }
@@ -434,7 +434,7 @@ void enigma_reload_ini(void)
 /* ============================================================================
  * FUN_352cd4050 & FUN_352cd4150 helpers: Win32 power, timer & mouse tweaks
  * ============================================================================ */
-void enigma_apply_tweaks(int sensi, int smooth)
+void shader_apply_tweaks(int sensi, int smooth)
 {
     SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED);
 
@@ -468,7 +468,7 @@ void enigma_apply_tweaks(int sensi, int smooth)
     InterlockedExchange(&g_tweaks_applied, 1);
 }
 
-void enigma_restore_tweaks(void)
+void shader_restore_tweaks(void)
 {
     if (!g_tweaks_need_restore) {
         return;
