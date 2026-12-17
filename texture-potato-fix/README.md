@@ -8,7 +8,6 @@ shader_tex.c      <- replaces enigma_tex.c      (the potato fix)
 shader_config.c   <- replaces enigma_config.c   (divisor values, watermark off)
 shader_common.h   <- replaces enigma_common.h   (header only renamed)
 potato.patch        same change as a unified diff
-rename-project.sh   renames the files that were not uploaded
 tests/              behavioral tests + Win32/GL stubs
 ```
 
@@ -16,9 +15,11 @@ tests/              behavioral tests + Win32/GL stubs
 
 1. Drop `shader_tex.c`, `shader_config.c`, `shader_common.h` into the project and
    delete the three old files.
-2. Run `./rename-project.sh /path/to/project` once. It renames the remaining
-   sources (`*_main.c`, `*_fx.c`, `*_s1_license.c`, `*.def`) and rewrites every
-   remaining identifier/include so the project still links.
+2. Point the other sources at the renamed header: their `#include` line and the
+   source list in `CMakeLists.txt` need the new file names. Identifiers are
+   unchanged only if you keep the old names — these files use the `shader_`
+   prefix throughout, so the remaining translation units need the same rename to
+   link.
 3. Rebuild.
 
 If you would rather not rename the rest of the project, just rename the three
@@ -93,9 +94,7 @@ The DLL will not read settings left at the old path. Either copy them over, or
 revert just that one line in `shader_common.h` (`SHADER_INI_PATH`). Anything that
 tails the old `core-<pid>.status`/log files needs the new folder name too.
 
-The exported symbol `EnigmaS1OnlineVerdict` became `ShaderS1OnlineVerdict`, so
-the `.def` and any consumer of that export must be updated as well —
-`rename-project.sh` does the `.def` if it is present.
+The exported symbol `ShaderS1OnlineVerdict` must match in your `.def` and in any consumer of that export.
 
 ## Verification
 
