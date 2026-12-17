@@ -1,0 +1,123 @@
+From 5eaf0a64806988320df15f5df99fa26eded84d86 Mon Sep 17 00:00:00 2001
+From: Arena Agent <agent@arena.ai>
+Date: Thu, 17 Dec 2026 15:59:21 +0000
+Subject: [PATCH 1/2] Remove rename helper script from texture-potato-fix
+
+Co-authored-by: arena-ai-coding-agent[bot] <298482267+arena-ai-coding-agent[bot]@users.noreply.github.com>
+---
+ texture-potato-fix/README.md         | 13 +++---
+ texture-potato-fix/rename-project.sh | 64 ----------------------------
+ 2 files changed, 6 insertions(+), 71 deletions(-)
+ delete mode 100755 texture-potato-fix/rename-project.sh
+
+diff --git a/texture-potato-fix/README.md b/texture-potato-fix/README.md
+index ca605c5..1baa469 100644
+--- a/texture-potato-fix/README.md
++++ b/texture-potato-fix/README.md
+@@ -8,7 +8,6 @@ shader_tex.c      <- replaces enigma_tex.c      (the potato fix)
+ shader_config.c   <- replaces enigma_config.c   (divisor values, watermark off)
+ shader_common.h   <- replaces enigma_common.h   (header only renamed)
+ potato.patch        same change as a unified diff
+-rename-project.sh   renames the files that were not uploaded
+ tests/              behavioral tests + Win32/GL stubs
+ ```
+ 
+@@ -16,9 +15,11 @@ tests/              behavioral tests + Win32/GL stubs
+ 
+ 1. Drop `shader_tex.c`, `shader_config.c`, `shader_common.h` into the project and
+    delete the three old files.
+-2. Run `./rename-project.sh /path/to/project` once. It renames the remaining
+-   sources (`*_main.c`, `*_fx.c`, `*_s1_license.c`, `*.def`) and rewrites every
+-   remaining identifier/include so the project still links.
++2. Point the other sources at the renamed header: their `#include` line and the
++   source list in `CMakeLists.txt` need the new file names. Identifiers are
++   unchanged only if you keep the old names — these files use the `shader_`
++   prefix throughout, so the remaining translation units need the same rename to
++   link.
+ 3. Rebuild.
+ 
+ If you would rather not rename the rest of the project, just rename the three
+@@ -93,9 +94,7 @@ The DLL will not read settings left at the old path. Either copy them over, or
+ revert just that one line in `shader_common.h` (`SHADER_INI_PATH`). Anything that
+ tails the old `core-<pid>.status`/log files needs the new folder name too.
+ 
+-The exported symbol `EnigmaS1OnlineVerdict` became `ShaderS1OnlineVerdict`, so
+-the `.def` and any consumer of that export must be updated as well —
+-`rename-project.sh` does the `.def` if it is present.
++The exported symbol `ShaderS1OnlineVerdict` must match in your `.def` and in any consumer of that export.
+ 
+ ## Verification
+ 
+diff --git a/texture-potato-fix/rename-project.sh b/texture-potato-fix/rename-project.sh
+deleted file mode 100755
+index 14bbb33..0000000
+--- a/texture-potato-fix/rename-project.sh
++++ /dev/null
+@@ -1,64 +0,0 @@
+-#!/usr/bin/env bash
+-# Rename the remaining "enigma" names in a shader-DLL checkout so it matches
+-# shader_common.h / shader_tex.c / shader_config.c.
+-#
+-#   ./rename-project.sh [/path/to/shader-dll]
+-#
+-# Run it ONCE at the project root, after dropping in the three files from this
+-# folder. It renames the remaining source files and rewrites identifiers,
+-# include guards and the build list.
+-set -euo pipefail
+-
+-ROOT="${1:-.}"
+-cd "$ROOT"
+-
+-say() { printf '  %s\n' "$1"; }
+-
+-# 1. rename the files that still carry the old name -------------------------
+-for pair in \
+-    enigma_main.c:shader_main.c \
+-    enigma_fx.c:shader_fx.c \
+-    enigma_s1_license.c:shader_license.c \
+-    enigma.def:shader.def
+-do
+-    old="${pair%%:*}"; new="${pair##*:}"
+-    if [ -f "$old" ]; then
+-        mv -v "$old" "$new"
+-        say "$old -> $new"
+-    fi
+-done
+-
+-# 2. rewrite identifiers/strings in every remaining source ------------------
+-FILES=$(grep -rIl -i 'enigma' \
+-        --include='*.c' --include='*.h' --include='*.def' \
+-        --include='CMakeLists.txt' --include='*.rc' --include='*.qml' . || true)
+-
+-if [ -n "$FILES" ]; then
+-    # ENIGMA_ first, then Enigma (PascalCase symbols), then enigma_/enigma.
+-    # Order matters: the case-insensitive pass alone would flatten the macros.
+-    #
+-    # shellcheck disable=SC2086
+-    sed -i \
+-        -e 's/ENIGMA_/SHADER_/g' \
+-        -e 's/Enigma/Shader/g' \
+-        -e 's/enigma_/shader_/g' \
+-        -e 's/enigma/shader/g' \
+-        $FILES
+-    say "rewrote identifiers in:"
+-    printf '    %s\n' $FILES
+-fi
+-
+-# 3. report anything left ---------------------------------------------------
+-LEFT=$(grep -rIn -i 'enigma' . --exclude-dir=.git || true)
+-if [ -n "$LEFT" ]; then
+-    echo
+-    echo "Still mentions the old name (review by hand):"
+-    echo "$LEFT"
+-fi
+-
+-echo
+-echo "Done. Rebuild with your normal CMake command."
+-echo "NOTE: the DLL now reads %ProgramData%\\shader.ini and writes its status/log"
+-echo "      files under %ProgramData%\\shader\\. Existing settings in the old"
+-echo "      location are not picked up — copy them over, or change SHADER_INI_PATH"
+-echo "      back to the old file name."
+-- 
+2.39.5
+

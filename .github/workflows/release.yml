@@ -53,7 +53,9 @@ env:
   # that only builds and verifies the EXE (the publish step below uses the
   # script directly).
   BSI_NO_UPDATER: "1"
-  BSI_SKIN_REFERENCE_DIR: ${{ github.workspace }}/player-ui-source
+  # Set by a step below only when the pinned player UI source checkout
+  # succeeded: tests/workspace_core_test.cpp skips the reference-only
+  # checks when this is empty instead of failing on a missing folder.
 
 jobs:
   build-windows:
@@ -139,6 +141,8 @@ jobs:
           "setup_name=BSI-Customizer-$version-setup.exe" >> $env:GITHUB_OUTPUT
 
       - name: Checkout pinned player UI source contracts (data only)
+        id: player_ui_source
+        continue-on-error: true
         uses: actions/checkout@v5
         with:
           repository: husainprime20/src-code
@@ -147,6 +151,17 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: '/*.qml'
+
+      # Reference-only dataset: the pinned source has been private before, and a
+      # missing copy must degrade the skin-reference assertions, not the build.
+      - name: Enable player UI reference checks when the source is available
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath 'player-ui-source') {
+            "BSI_SKIN_REFERENCE_DIR=$env:GITHUB_WORKSPACE/player-ui-source" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          } else {
+            Write-Host '::warning::Pinned player UI source unavailable - reference-only skin checks are skipped.'
+          }
 
       - name: Install Qt 5 tools for the separate regular shader module
         uses: jurplel/install-qt-action@v4.3.1
