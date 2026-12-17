@@ -1,0 +1,346 @@
+--- a/enigma_tex.c
++++ b/enigma_tex.c
+@@ -241,48 +241,74 @@
+ }
+ 
+ /* ============================================================================
+- * FUN_352cd5070 & FUN_352cd51a0: GPU Texture Alpha Readback Probe
++ * Potato helpers
++ *
++ * The old alpha probe read texture level 0 back from the GPU BEFORE the upload
++ * had happened. On a newly created texture that level does not exist yet, so
++ * glGetTexImage raised GL_INVALID_OPERATION and the caller classified the
++ * uninitialised heap as "transparent", which permanently skipped the texture
++ * (alpha_probe was cached per texture id). That is why potato never showed up.
++ *
++ * Classification now happens on the SOURCE pixels that are being uploaded, and
++ * the result is never cached: a texture can stop being a HUD overlay later.
+  * ============================================================================ */
+-static int probe_tex_has_alpha(GLuint tex, GLsizei width, GLsizei height)
++#define TEXMUD_UI_ALPHA_PERCENT 60   /* mostly-clear uploads stay sharp */
++#define TEXMUD_MAX_PIXELS       (2048u * 2048u)
++#define TEXMUD_MAX_BYTES        (64u * 1024u * 1024u)
++
++/* 1 = mostly transparent (HUD/overlay), 0 = scene/opaque/cutout. */
++static int source_is_ui_overlay(const uint8_t *px, int w, int h, int bpp)
+ {
+-    if (!g_gl.GetTexImage && !g_gl.GetnTexImage) {
+-        return -1;
++    if (!px || bpp != 4 || w <= 0 || h <= 0) {
++        return 0;
+     }
+-    if (width <= 0 || height <= 0 || width > 2048 || height > 2048) {
+-        return -1;
++    size_t total = (size_t)w * (size_t)h;
++    if (!total) {
++        return 0;
++    }
++    size_t step = (total > 8192u) ? (total / 8192u) : 1u;
++    size_t seen = 0, clear = 0;
++    for (size_t i = 0; i < total; i += step) {
++        ++seen;
++        if (px[i * 4u + 3u] < 250u) {
++            ++clear;
++        }
+     }
+-
+-    size_t byte_sz = (size_t)width * (size_t)height * 4u;
+-    uint8_t *buf = (uint8_t *)malloc(byte_sz);
+-    if (!buf) {
+-        return -1;
++    if (!seen) {
++        return 0;
+     }
++    return ((clear * 100u) / seen) > TEXMUD_UI_ALPHA_PERCENT;
++}
+ 
+-    GLint old_pack = 4;
+-    glGetIntegerv(GL_PACK_ALIGNMENT, &old_pack);
+-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+-
+-    (void)tex;
+-    if (g_gl.GetnTexImage) {
+-        g_gl.GetnTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, (GLsizei)byte_sz, buf);
++/* Downscale divisor: texlevel (1..4) wins, potatolvl (1..3) is the fallback. */
++static int texmud_divisor(const enigma_settings_t *st)
++{
++    int level;
++    if (st->texlevel >= 1 && st->texlevel <= 4) {
++        level = st->texlevel;
++    } else if (st->potatolvl >= 1 && st->potatolvl <= 3) {
++        level = st->potatolvl;
+     } else {
+-        g_gl.GetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, buf);
++        level = 2;
+     }
++    return 1 << level;   /* 2, 4, 8, 16 */
++}
+ 
+-    glPixelStorei(GL_PACK_ALIGNMENT, old_pack);
+-
+-    int has_alpha = 0;
+-    size_t total_px = (size_t)width * (size_t)height;
+-    size_t step = (total_px > 4096) ? (total_px / 4096) : 1;
+-    for (size_t i = 0; i < total_px; i += step) {
+-        if (buf[i * 4 + 3] < 250) {
+-            has_alpha = 1;
+-            break;
++/* Caller holds g_tex_cs. */
++static int tex_is_render_target_locked(GLuint tex)
++{
++    if (tex == 0) {
++        return 0;
++    }
++    for (int i = 0; i < ENIGMA_MAX_FBO_TRACK; ++i) {
++        if (!g_fbo_table[i].used) {
++            continue;
++        }
++        if (g_fbo_table[i].color0_tex == tex || g_fbo_table[i].depth_tex == tex) {
++            return 1;
+         }
+     }
+-
+-    free(buf);
+-    return has_alpha;
++    return 0;
+ }
+ 
+ /* ============================================================================
+@@ -292,7 +318,7 @@
+  * stylized colors and re-uploads to original texture dimensions cleanly.
+  * ============================================================================ */
+ static uint8_t *texmud_resample_rgba(const uint8_t *src, int w, int h,
+-                                     int bpp, int texlevel)
++                                     int bpp, int factor)
+ {
+     if (!src || w < 64 || h < 64 || w > 2048 || h > 2048) {
+         return NULL;
+@@ -300,6 +326,12 @@
+     if (bpp != 3 && bpp != 4) {
+         return NULL;
+     }
++    if (factor < 2 || factor > 16) {
++        return NULL;
++    }
++    if ((size_t)w * (size_t)h > TEXMUD_MAX_PIXELS) {
++        return NULL;
++    }
+ 
+     /* Check unpack PBO and non-default unpack parameters */
+     GLint pbo = 0;
+@@ -318,20 +350,27 @@
+         return NULL;
+     }
+ 
+-    int div = 1 << (texlevel < 1 ? 1 : (texlevel > 4 ? 4 : texlevel));
+-    int dw = w / div;
+-    int dh = h / div;
++    int dw = w / factor;
++    int dh = h / factor;
+     if (dw < 4) dw = 4;
+     if (dh < 4) dh = 4;
+     if (dw >= w || dh >= h) {
+         return NULL;
+     }
+ 
+-    int align = (unpack_vals[5] > 0) ? unpack_vals[5] : 4;
+-    int row_stride = ((w * bpp) + align - 1) & ~(align - 1);
++    /* GL only allows 1/2/4/8; anything else is treated as the default 4. */
++    int align = unpack_vals[5];
++    if (align != 1 && align != 2 && align != 4 && align != 8) {
++        align = 4;
++    }
++    size_t row_stride = (((size_t)w * (size_t)bpp) + (size_t)align - 1u)
++                        & ~((size_t)align - 1u);
++    if (row_stride * (size_t)h > TEXMUD_MAX_BYTES) {
++        return NULL;
++    }
+ 
+     uint8_t *small_buf = (uint8_t *)malloc((size_t)dw * (size_t)dh * (size_t)bpp);
+-    uint8_t *out_buf   = (uint8_t *)malloc((size_t)row_stride * (size_t)h);
++    uint8_t *out_buf   = (uint8_t *)malloc(row_stride * (size_t)h);
+     if (!small_buf || !out_buf) {
+         free(small_buf);
+         free(out_buf);
+@@ -367,8 +406,9 @@
+         }
+     }
+ 
+-    /* Pass 2: Bilinear upsample back to original row_stride x h */
+-    memcpy(out_buf, src, (size_t)row_stride * (size_t)h);
++    /* Pass 2: Bilinear upsample back to the original w x h.
++       Every pixel and every colour channel is written, so the source buffer is
++       never copied (the old memcpy could read past a tightly packed upload). */
+     for (int y = 0; y < h; ++y) {
+         float gy = ((float)y + 0.5f) * (float)dh / (float)h - 0.5f;
+         if (gy < 0.0f) gy = 0.0f;
+@@ -414,13 +454,12 @@
+     if (InterlockedCompareExchange(&g_texmud_active, 0, 0) == 0) {
+         return pixels;
+     }
+-    if (target != GL_TEXTURE_2D || !pixels || type != GL_UNSIGNED_BYTE) {
+-        return pixels;
+-    }
+-    if (level < 0 || level > 12) {
++    /* Only the base level is resampled: mudding each mip separately destroys
++       the chain and costs more than the effect is worth. */
++    if (target != GL_TEXTURE_2D || level != 0 || !pixels || type != GL_UNSIGNED_BYTE) {
+         return pixels;
+     }
+-    if (enigma_is_own_texture(g_bound_tex_2d)) {
++    if (g_bound_tex_2d == 0 || enigma_is_own_texture(g_bound_tex_2d)) {
+         return pixels;
+     }
+ 
+@@ -435,32 +474,27 @@
+ 
+     enigma_settings_t st;
+     enigma_snapshot_settings(&st);
+-    if (!st.potato || st.texlevel <= 0) {
++    if (!st.potato) {
+         return pixels;
+     }
+ 
+-    /* Skip UI/transparent overlays if detected */
++    /* Never resample a texture the game renders into (post-FX / render targets). */
++    int render_target;
+     EnterCriticalSection(&g_tex_cs);
+-    int idx = tex_hash_find_locked(g_bound_tex_2d);
+-    int alpha_known = (idx >= 0) ? g_tex_entries[idx].alpha_probe : -1;
++    render_target = tex_is_render_target_locked(g_bound_tex_2d);
+     LeaveCriticalSection(&g_tex_cs);
+-
+-    if (alpha_known == -1 && format == GL_RGBA && w >= 64 && h >= 64) {
+-        int probe = probe_tex_has_alpha(g_bound_tex_2d, w, h);
+-        if (probe >= 0) {
+-            EnterCriticalSection(&g_tex_cs);
+-            int u = tex_hash_upsert_locked(g_bound_tex_2d);
+-            g_tex_entries[u].alpha_probe = probe;
+-            LeaveCriticalSection(&g_tex_cs);
+-            alpha_known = probe;
+-        }
++    if (render_target) {
++        return pixels;
+     }
+ 
+-    if (alpha_known == 1) {
++    /* HUD/overlay uploads stay sharp. Classified from the source pixels, never
++       from a readback of a mip that has not been uploaded yet, and never cached. */
++    if (source_is_ui_overlay((const uint8_t *)pixels, w, h, bpp)) {
+         return pixels;
+     }
+ 
+-    uint8_t *mudded = texmud_resample_rgba((const uint8_t *)pixels, w, h, bpp, st.texlevel);
++    uint8_t *mudded = texmud_resample_rgba((const uint8_t *)pixels, w, h, bpp,
++                                           texmud_divisor(&st));
+     if (mudded) {
+         *out_alloc = mudded;
+         ++g_stats.tex_mudded;
+@@ -519,8 +553,23 @@
+     void *tmp_alloc = NULL;
+     const void *use_pixels = pixels;
+     if (xoffset == 0 && yoffset == 0) {
+-        use_pixels = maybe_apply_texmud(target, level, width, height,
+-                                        format, type, pixels, &tmp_alloc);
++        /* A partial update of an already-created texture would paste a mudded
++           block into sharp content. Only resample when this upload really is
++           the whole base level; unknown dimensions (texStorage path) are
++           trusted because the game is defining them right now. */
++        int covers_all = 1;
++        EnterCriticalSection(&g_tex_cs);
++        int idx = tex_hash_find_locked(g_bound_tex_2d);
++        if (idx >= 0 && g_tex_entries[idx].width > 0 && g_tex_entries[idx].height > 0) {
++            covers_all = (g_tex_entries[idx].width == width &&
++                          g_tex_entries[idx].height == height);
++        }
++        LeaveCriticalSection(&g_tex_cs);
++
++        if (covers_all) {
++            use_pixels = maybe_apply_texmud(target, level, width, height,
++                                            format, type, pixels, &tmp_alloc);
++        }
+     }
+     InterlockedDecrement(&g_tex_hook_reentry);
+ 
+@@ -552,7 +601,10 @@
+ 
+ static void bind_texture_impl(int slot, GLenum target, GLuint texture)
+ {
+-    if (target == GL_TEXTURE_2D && !enigma_is_own_texture(texture)) {
++    if (target == GL_TEXTURE_2D) {
++        /* Mirror the actual binding, including unbind(0). Leaving the previous
++           id in place attributed later uploads (and their dimensions) to the
++           wrong texture, which corrupted both the hash and the potato gates. */
+         g_bound_tex_2d = texture;
+     }
+     PFN_glBindTexture_fn orig = (PFN_glBindTexture_fn)g_hooks[slot].original;
+--- a/enigma_config.c
++++ b/enigma_config.c
+@@ -29,9 +29,9 @@
+     .hdr            = 0.3f,
+     .amb            = 0.2f,
+     .aa             = 0,
+-    .potatolvl      = 50,
++    .potatolvl      = 1,
+     .potato         = 0,
+-    .texlevel       = 75,
++    .texlevel       = 2,
+     .motion         = 0,
+     .motion_quality = 1,
+     .motion_amt     = 0.35f,
+@@ -42,7 +42,9 @@
+ char          g_preset_name[32]   = "COMPETITIVE";
+ volatile LONG g_unload_requested  = 0;
+ volatile LONG g_shaders_enabled   = 1;
+-volatile LONG g_watermark_enabled = 1;
++/* Watermark removed: the switch exists only for link compatibility and
++   is forced off by enigma_reload_ini(). */
++volatile LONG g_watermark_enabled = 0;
+ volatile LONG g_fxdump_enabled    = 0;
+ volatile LONG g_texmud_active     = 0;
+ volatile LONG g_tweaks_applied    = 0;
+@@ -366,7 +368,9 @@
+         } else if (sscanf(line, "shaders=%d", &iv) == 1) {
+             InterlockedExchange(&g_shaders_enabled, (iv != 0) ? 1 : 0);
+         } else if (sscanf(line, "watermark=%d", &iv) == 1) {
+-            InterlockedExchange(&g_watermark_enabled, (iv != 0) ? 1 : 0);
++            /* Watermark removed: the key is parsed so the UI can keep writing it,
++               but it can no longer switch anything on. */
++            (void)iv;
+         } else if (sscanf(line, "fxdump=%d", &iv) == 1) {
+             InterlockedExchange(&g_fxdump_enabled, (iv != 0) ? 1 : 0);
+         } else if (sscanf(line, "tweaks=%d", &iv) == 1) {
+@@ -401,6 +405,12 @@
+     g_settings.hdr            = hdr;
+     g_settings.amb            = amb;
+     g_settings.aa             = 0;
++    /* Clamp whatever the file (or the initial defaults) held: potatolvl 1..3,
++       texlevel 1..4. Out-of-range values used to reach the resampler verbatim,
++       where "75" became a 16x downscale or an out-of-bounds shift. */
++    potatolvl = clampi(potatolvl, 1, 3);
++    texlevel  = clampi(texlevel, 1, 4);
++
+     g_settings.potatolvl      = potatolvl;
+     g_settings.potato         = potato;
+     g_settings.texlevel       = texlevel;
+@@ -410,12 +420,14 @@
+     g_settings.adaptive       = adaptive;
+     g_settings.fx_budget      = fx_budget;
+ 
+-    LONG texmud_flag = (potato != 0 && texlevel > 0 && texmud != 0) ? 1 : 0;
+-    if (potato != 0 && texlevel > 0) {
+-        /* Potato mode overrides texmud active when potato=1 && texlevel>0 */
+-        texmud_flag = 1;
+-    }
+-    InterlockedExchange(&g_texmud_active, texmud_flag);
++    /* Potato alone decides whether the mudifier runs. texlevel is clamped above
++       so it can never disable the feature, and a leftover texmud=0 line no
++       longer contradicts an enabled potato switch. */
++    (void)texmud;
++    InterlockedExchange(&g_texmud_active, (potato != 0) ? 1 : 0);
++    /* Watermark removed: never enabled, regardless of the INI or any other
++       writer. The FX pass in enigma_fx.c draws nothing while this is 0. */
++    InterlockedExchange(&g_watermark_enabled, 0);
+     ReleaseSRWLockExclusive(&g_settings_lock);
+ }
+ 
