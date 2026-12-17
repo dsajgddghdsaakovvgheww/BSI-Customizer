@@ -157,8 +157,12 @@ jobs:
       - name: Enable player UI reference checks when the source is available
         shell: pwsh
         run: |
-          if (Test-Path -LiteralPath 'player-ui-source') {
+          # The failed sparse checkout above still leaves an empty directory, so
+          # probe for real .qml sources instead of testing the folder itself.
+          $reference = @(Get-ChildItem -LiteralPath 'player-ui-source' -Filter '*.qml' -File -ErrorAction SilentlyContinue)
+          if ($reference.Count -gt 0) {
             "BSI_SKIN_REFERENCE_DIR=$env:GITHUB_WORKSPACE/player-ui-source" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host "Player UI reference checks enabled ($($reference.Count) files)."
           } else {
             Write-Host '::warning::Pinned player UI source unavailable - reference-only skin checks are skipped.'
           }
