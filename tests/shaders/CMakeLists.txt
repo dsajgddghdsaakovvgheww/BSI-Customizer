@@ -6,6 +6,19 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(shader_dir "${CMAKE_CURRENT_LIST_DIR}/../../src/shaders")
+# The potato pass is a look, not a comment: this executes the same math the shader
+# runs and measures that blocks are FLAT (a blur cannot be), that detail and colour
+# depth fall monotonically, and that all-zero is byte-identical to the source. It
+# needs no GPU and no Qt, so it runs on every platform in CI.
+add_executable(potato-look-test potato_look_test.cpp)
+target_include_directories(potato-look-test PRIVATE "${shader_dir}")
+add_test(NAME shader-potato-look COMMAND potato-look-test)
+# The single-level reduction policy: needs no GPU, so it runs everywhere. Its
+# first assertion re-proves the reported failure (a single-level texture is
+# refused at every strength) so the diagnosis cannot silently regress.
+add_executable(texture-reduction-test texture_reduction_test.cpp)
+target_include_directories(texture-reduction-test PRIVATE "${shader_dir}")
+add_test(NAME shader-texture-reduction COMMAND texture-reduction-test)
 option(BSI_TEST_NATIVE_SETTINGS "Require the Qt Core native Settings source/image tests" OFF)
 if(BSI_TEST_NATIVE_SETTINGS AND NOT TARGET Qt${QT_VERSION_MAJOR}::Core)
     find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core)
