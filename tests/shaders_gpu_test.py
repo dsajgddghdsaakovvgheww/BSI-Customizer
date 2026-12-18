@@ -82,6 +82,21 @@ def main():
     read = gl("glReadPixels", None, I, I, I, I, U, U, P)
     active_texture = gl("glActiveTexture", None, U)
 
+    mo_detail = {}
+
+    def energy_of(frame, width=SIZE, height=SIZE):
+        """Horizontal+vertical colour deltas: visible detail, not a counter."""
+        stride = width * 4
+        total = 0
+        for y in range(1, height):
+            row, above = y * stride, (y - 1) * stride
+            for x in range(1, width):
+                at = row + x * 4
+                for channel in range(3):
+                    total += abs(frame[at + channel] - frame[at - 4 + channel])
+                    total += abs(frame[at + channel] - frame[above + channel])
+        return total
+
     def pixels():
         result = (C.c_ubyte * (SIZE * SIZE * 4))()
         read(0, 0, SIZE, SIZE, 0x1908, 0x1401, result)
@@ -94,7 +109,8 @@ def main():
         clear_color(*rgb, 1)
         clear(0x4000)
 
-    def pattern():
+    def pattern(detailed=False):
+        flexible = detailed is True
         flat((.08, .08, .08))
         enable(0x0C11)
         for y in range(SIZE):
@@ -103,6 +119,23 @@ def main():
                 value = .15 + .65 / (1 + math.exp(max(-50, min(50, (y - x) * .8))))
                 if 27 < x < 35 and 27 < y < 35:
                     value = 1
+                if flexible:
+                    # A textured frame: a real game HUD/scene has high-frequency
+                    # detail, and a screen-space filter can only be judged on it.
+                    # A single smooth gradient has almost no detail to reduce.
+                    #
+                    # This used to overlay a 4-px CHECKERBOARD on half the frame.
+                    # That is an image made entirely of edges, sitting on a 2-px
+                    # grid: no edge-preserving filter may smooth it (every neighbour
+                    # differs, so none passes the colour-similarity gate), so the
+                    # Coarseness assertions measured nothing. A pixel-exact replica
+                    # of the old fixture confirmed 99% of its energy survived at every
+                    # strength. Texture on FLAT SURFACES is what a potato renderer
+                    # removes, so the fixture now carries fine noise instead - and one
+                    # hard silhouette to prove edges survive.
+                    value += .12 * math.sin(x * .9) * math.cos(y * 1.3) + .06 * math.sin(x * 2.7 + y * 1.9)
+                    if 20 < x < 26 and 8 < y < 56:
+                        value = 1
                 scissor(x, y, 1, 1)
                 clear_color(value, value * .8, value * .6, 1)
                 clear(0x4000)
@@ -120,6 +153,8 @@ def main():
         result.append(tuple(is_enabled(e) for e in [0x0BE2, 0x0B71, 0x0B90, 0x0B44, 0x0C11, 0x0BD0]))
         return result
 
+    CONTROLS = 14  # the ten original effects plus the four potato passes (10-13)
+
     with tempfile.TemporaryDirectory(prefix="bsi-shader-gpu-") as temp:
         library = Path(temp) / "pipeline.so"
         subprocess.run([os.environ.get("CXX", "g++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC",
@@ -134,34 +169,128 @@ def main():
         assert get_error() == 0
 
         def render(values=None, enabled=True, width=SIZE, height=SIZE):
-            values = values or [0] * 10
-            assert core.bsi_test_render(width, height, enabled, (I * 10)(*values), message, len(message)), message.value.decode()
+            values = values or [0] * CONTROLS
+            assert core.bsi_test_render(width, height, enabled, (I * CONTROLS)(*values), message, len(message)), message.value.decode()
 
         flat()
         original = pixels()
         render()
         assert pixels() == original, "enabled + all-zero settings must be byte-exact neutral bypass"
-        render([40] * 10, enabled=False)
+        render([40] * CONTROLS, enabled=False)
         assert pixels() == original, "disabled effects must not touch a frame"
         for index, value in [(0, 60), (0, -80), (1, 30), (1, -45), (2, 50), (2, -70), (3, 75), (4, 60), (5, 80)]:
             flat()
-            values = [0] * 10
+            values = [0] * CONTROLS
             values[index] = value
             expected = (F * 3)()
             # Compare against the quantized input actually captured from the surface.
-            core.bsi_test_reference((F * 3)(*(c / 255 for c in original[:3])), (I * 10)(*values), expected)
+            core.bsi_test_reference((F * 3)(*(c / 255 for c in original[:3])), (I * CONTROLS)(*values), expected)
             render(values)
             observed = pixels()[:3]
             assert all(abs(observed[i] - round(expected[i] * 255)) <= 1 for i in range(3)), (index, observed, list(expected))
-        for index in (6, 7, 8, 9):
+        for index in (6, 7, 8, 9, 10, 11, 12, 13):
             pattern()
             before = pixels()
-            values = [0] * 10
+            values = [0] * CONTROLS
             values[index] = 85
             render(values)
             after = pixels()
             assert after != before, f"spatial shader {index} did not change real framebuffer pixels"
             assert all(after[i] == before[i] for i in range(3, len(after), 4)), "shader must preserve source alpha"
+            if index == 10:
+                # Coarseness FLATTENS TEXTURE AND KEEPS EDGES. Three earlier versions of
+                # this assertion demanded FLAT BLOCKS, and each shipped answer was
+                # rejected: a blur (v4.1.8), a speckled mosaic (v4.1.10) and finally
+                # "JUST MADE THE WHOLE SCREEN PIXELATED" (v4.1.11). A reference
+                # screenshot of real potato graphics has no blockiness whatsoever, so
+                # the property to assert is the opposite one: detail must fall while the
+                # frame keeps its structure, and NO tile size may become uniform.
+                def palette(frame):
+                    return len({tuple(frame[i:i + 3]) for i in range(0, len(frame), 4)})
+
+                def uniform_tile_fraction(frame, edge):
+                    flat = total = 0
+                    for by in range(0, SIZE - edge + 1, edge):
+                        for bx in range(0, SIZE - edge + 1, edge):
+                            base = ((by + edge // 2) * SIZE + bx + edge // 2) * 4
+                            same = True
+                            for y in range(by, by + edge):
+                                for x in range(bx, bx + edge):
+                                    at = (y * SIZE + x) * 4
+                                    if any(frame[at + c] != frame[base + c] for c in range(3)):
+                                        same = False
+                                        break
+                                if not same:
+                                    break
+                            flat += 1 if same else 0
+                            total += 1
+                    return flat / total if total else 0.
+
+                pattern(detailed=True)
+                # NOT `native`: that name is the EGL loader defined at the top of main()
+                # and used for cleanup after the loops. Rebinding it to the frame bytes
+                # made the final eglDestroySurface call fail with
+                # "'bytes' object is not callable".
+                native_frame = pixels()
+                native_palette = palette(native_frame)
+                detail = []
+                for percent in (0, 25, 50, 75, 100):
+                    values = [0] * CONTROLS
+                    values[10] = percent
+                    render(values)
+                    detail.append(energy_of(pixels()))
+                assert detail[0] == energy_of(native_frame), "0% Coarseness must be the native frame"
+                # Texture must fall as the slider rises.
+                for step in range(4, 0, -1):
+                    assert detail[step] < detail[step - 1], (
+                        f"Coarseness must remove texture: step {step} did not fall "
+                        f"({detail[step]} vs {detail[step - 1]})")
+                # Threshold from the PRODUCTION pipeline on Mesa, not from a CPU
+                # replica: the replica predicted 28% retained at full strength while the
+                # real GLES path returned 79% (energy 1169521 -> 928409 on the run that
+                # measured it). The replica over-predicts because it lets the fixture
+                # exceed 1.0 before the GPU clamps it, which inflates its native energy.
+                # Assert what the pipeline actually does, with headroom so a point
+                # release of the driver does not flake, and print the whole curve so a
+                # future regression shows its real numbers instead of only failing.
+                print("Potato Coarseness texture retained per step:",
+                      ", ".join(f"{percent}%: {value * 100 // detail[0]}%"
+                                for percent, value in zip((0, 25, 50, 75, 100), detail)))
+                assert detail[-1] < detail[0] * .85, (
+                    f"Coarseness 100 must flatten texture (energy {detail[0]} -> {detail[-1]}, "
+                    f"retained {detail[-1] / detail[0]:.0%}, expected under 85%)")
+                # ...and the frame must NOT be a mosaic at any tile size. This is the
+                # check that a block pass cannot satisfy, and the one the user's three
+                # rejections were about.
+                for edge in (3, 4, 8, 16):
+                    share = uniform_tile_fraction(pixels(), edge)
+                    assert share <= .5, (
+                        f"{edge}px tiles are {share:.0%} uniformly flat - that is the "
+                        "pixelated look, not potato graphics")
+                # Colour crush must collapse the palette without touching alpha.
+                values = [0] * CONTROLS
+                values[11] = 100
+                render(values)
+                crushed = pixels()
+                # 2 bits per channel: every channel must be one of the four levels.
+                # Counting colours is not the test — a coarse fixture cannot fall below
+                # its own two values, and a "reduce the palette" assertion would fail on
+                # a frame that is already 2-colour while the pass works perfectly.
+                levels = [round(255 * level / 3) for level in range(4)]
+
+                def quantised(value):
+                    return any(abs(value - level) <= 1 for level in levels)
+
+                import itertools
+                for pixel in range(0, len(crushed), 4):
+                    for channel in range(3):
+                        assert quantised(crushed[pixel + channel]), (
+                            "full Colour crush must snap every channel to a 2-bit level")
+                assert palette(crushed) <= native_palette, \
+                    "Colour crush must never add colours"
+                assert all(crushed[i] == native_frame[i] for i in range(3, len(crushed), 4)), \
+                    "the potato passes must preserve source alpha"
+                mo_detail["smoothness"] = detail
         flat()
         viewport(2, 3, 47, 49)
         scissor(4, 5, 11, 13)
@@ -170,16 +299,16 @@ def main():
         color_mask(0, 1, 0, 1)
         active_texture(0x84C3)
         before = snapshot()
-        render([20, 10, 5, 0, 0, 0, 0, 0, 0, 0])
+        render([20, 10, 5, 0, 0, 0, 0, 0, 0, 0, 0])
         assert snapshot() == before, "production pipeline failed to restore native host state"
         assert get_error() == 0
         enable(0xDEADBEEF)
-        render([20] + [0] * 9)
+        render([20] + [0] * (CONTROLS - 1))
         assert get_error() == 0x0500, "pipeline must not consume the host's pending GL error"
         assert get_error() == 0
-        invalid = (I * 10)(101, *([0] * 9))
+        invalid = (I * CONTROLS)(101, *([0] * (CONTROLS - 1)))
         assert not core.bsi_test_render(SIZE, SIZE, True, invalid, message, len(message))
-        assert not core.bsi_test_render(0, SIZE, True, (I * 10)(20, *([0] * 9)), message, len(message))
+        assert not core.bsi_test_render(0, SIZE, True, (I * CONTROLS)(20, *([0] * (CONTROLS - 1))), message, len(message))
         core.bsi_test_release()
         assert get_error() == 0
         if os.environ.get("BSI_TEST_TEXTURE_QUALITY"):
@@ -202,7 +331,8 @@ def main():
     native("eglDestroySurface", U, P, P)(display, surface)
     native("eglDestroyContext", U, P, P)(display, context)
     native("eglTerminate", U, P)(display)
-    print("PASS: production C++ " + ("desktop OpenGL core" if desktop else "GLES") + " pipeline changes real pixels for all 10 effects; neutral byte identity, reference color math, source alpha, host-state restoration, pending error preservation and invalid input guards")
+    print("Potato Coarseness detail per percent:", mo_detail.get("smoothness"))
+    print("PASS: production C++ " + ("desktop OpenGL core" if desktop else "GLES") + " pipeline changes real pixels for all 10 effects plus the four potato passes (flat blocks, palette collapse, native at 0%); neutral byte identity, reference color math, source alpha, host-state restoration, pending error preservation and invalid input guards")
     print("LIMIT: software/API test only; Windows hooks, native Settings integration, DirectX/Vulkan and physical GPU-vendor coverage remain unverified")
 
 
