@@ -12,7 +12,7 @@
 
 namespace BsiShaders {
 // Pre-routing hook coverage only, NEVER ownership or successfully copied pixels.
-enum class TextureHookKind { Draw, ColorTransfer, NamedImageCopy, NativeImageBinding };
+enum class TextureHookKind { Draw, ColorTransfer, NamedImageCopy, NativeImageBinding, TextureUpload };
 struct Metrics {
     bool hooks=false, observed=false, active=false, deviceReady=false;
     Renderer renderer=Renderer::Unknown;

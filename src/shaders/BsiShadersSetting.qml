@@ -225,19 +225,8 @@ Rectangle {
     function setValue(key, value) {
         var next = Object.assign({}, draft); next[key] = value; draft = next
     }
-    // The one thing this switch must never do is nothing.
-    //
-    // Reported: "the potato stranth ... don't doo anything in game". The mip lever
-    // was inert because the game presents single-level textures, and the frame pass
-    // is skipped entirely at Coarseness 0. So turning the switch on with a 0%
-    // strength (the saved default) produced a guaranteed no-op. Rather than explain
-    // that in a tooltip, refuse to save it: an enabled Potato graphic always carries
-    // a strength that does something.
-    //
-    // The floor is 50, not 80, on purpose. 50 is already a visible flatten, and a
-    // user who wants subtle should still get subtle. Choosing 80 for them would be
-    // deciding how their game looks.
-    readonly property int potatoMinimumActiveStrength: 50
+    // The enabled upload mode needs a nonzero blend; zero is explicit pass-through.
+    readonly property int potatoMinimumActiveStrength: 1
     function effectiveTextureStrength(configuration) {
         var value = textureStrength(configuration)
         if (!configuration || !configuration.potatoGraphic) return value
@@ -368,20 +357,16 @@ Rectangle {
         return true
     }
     function potatoStatus() {
-        if (textureDraftChanged) {
-            var current = (Engine.saved.potatoGraphic ? qsTr("On") : qsTr("Off"))
-                + qsTr(" · %1% strength").arg(textureStrength(Engine.saved))
-            if (needsTextureReview) return qsTr("Not saved. Review driver LOD / AA overrides and confirm above, then Save changes. Current saved setting: %1.").arg(current)
-            return (draft.potatoGraphic ? qsTr("Not saved — Save changes to apply Potato graphic and its strength.")
+        var current = (Engine.saved.potatoGraphic ? qsTr("On") : qsTr("Off"))
+            + qsTr(" · %1% opacity").arg(textureStrength(Engine.saved))
+        if (textureDraftChanged)
+            return (draft.potatoGraphic ? qsTr("Not saved — Save changes to apply Potato upload resampling and its opacity.")
                 : qsTr("Not saved — Save changes to disable Potato graphic."))
                 + " " + qsTr("Current saved setting: %1.").arg(current)
-        }
         if (Engine.saved.potatoGraphic && textureStrength(Engine.saved) === 0)
-            return qsTr("Saved setting: On · 0% strength. Native sampling; no texture reduction requested.")
-        return qsTr("Saved setting: %1 · %2% strength. ").arg(Engine.saved.potatoGraphic ? qsTr("On") : qsTr("Off")).arg(textureStrength(Engine.saved))
-            + (Engine.saved.potatoGraphic && !Number(Engine.metrics.textureDraws || 0)
-                ? qsTr("No texture override confirmed yet; driver LOD/AA overrides are checked automatically, so zero prepared bindings means no eligible texture, not a weak effect. Game texture changes are not measured. ") : "")
-            + (Engine.metrics.textureStatus || qsTr("No qualified texture draw has been confirmed."))
+            return qsTr("Saved setting: On · 0% opacity. Original uploads pass through unchanged.")
+        return qsTr("Saved setting: %1 · %2% opacity. ").arg(Engine.saved.potatoGraphic ? qsTr("On") : qsTr("Off")).arg(textureStrength(Engine.saved))
+            + (Engine.metrics.textureStatus || qsTr("Waiting for an eligible opaque RGB/RGBA OpenGL / GLES texture upload."))
     }
     function closeRestartPrompt() {
         var prompt = restartPrompt
@@ -681,34 +666,27 @@ Rectangle {
                         }
                     }
                     Rectangle { Layout.fillWidth: true; height: 1; color: page.bsiTheme.colors.seperator }
-                    // Potato graphic: ONE switch plus strength. The driver check
-                    // that used to need a separate manual "I reviewed LOD/AA
-                    // overrides" tick is performed by the native runtime itself
-                    // before any sampler is replaced, so the switch works
-                    // automatically and the safer default is never silently
-                    // skipped (see visitPotatoOverrides above).
+                    // Texture-upload Potato is separate from the frame shader:
+                    // one enable switch and one opacity blend control.
                     Native.UiCheckBox {
                         objectName: "shaderPotatoGraphic"
                         pSize: page.bsiTheme.checkBoxes.sizes.medium
                         Layout.fillWidth: true
                         text: qsTr("Potato graphic")
                         checked: !!page.draft.potatoGraphic
-                        Accessible.description: qsTr("Reduce game texture detail on eligible OpenGL / GLES textures. Automatic: the native runtime checks driver LOD and anti-aliasing overrides itself. Save changes to apply.")
+                        Accessible.description: qsTr("Apply ENIGMA-style resampling to eligible opaque RGB/RGBA OpenGL / GLES texture uploads. Save changes to apply.")
                         onToggled: page.setValue("potatoGraphic", checked)
                     }
                     Native.UiColumnLayout {
                         objectName: "shaderPotatoStrengthRow"
-                        // A slider for a switch that is off is a control that does
-                        // nothing, and it sits directly under the OTHER potato
-                        // slider - the exact pair the player reported. The strength
-                        // only exists once the texture switch is on.
+                        // Hide the opacity slider while texture upload resampling is off.
                         visible: !!page.draft.potatoGraphic
                         Layout.fillWidth: true; spacing: 4
                         Native.UiRowLayout {
                             Layout.fillWidth: true; spacing: 12
                             Text {
                                 Layout.fillWidth: true; wrapMode: Text.Wrap
-                                text: qsTr("Potato strength"); color: page.bsiTheme.colors.primary10; font: page.bsiTheme.fonts.bodyLarge
+                                text: qsTr("Texture effect opacity"); color: page.bsiTheme.colors.primary10; font: page.bsiTheme.fonts.bodyLarge
                             }
                             Text {
                                 objectName: "shaderPotatoStrengthValue"
@@ -723,20 +701,20 @@ Rectangle {
                             from: 0; to: 100; stepSize: 1
                             value: page.textureStrength(page.draft)
                             enabled: !!page.draft.potatoGraphic
-                            Accessible.name: qsTr("Potato strength")
-                            Accessible.description: qsTr("Texture mip reduction, not resolution or blur. Zero percent keeps native sampling; 100 percent requests up to three coarser mip levels on eligible textures. Save changes to apply.")
+                            Accessible.name: qsTr("Texture effect opacity")
+                            Accessible.description: qsTr("Blend the ENIGMA-style resampled upload with the original pixels. Zero percent passes through unchanged; 100 percent applies the full effect. Save changes to apply.")
                             onMoved: page.setValue("potatoStrength", Math.round(value))
                         }
                         Text {
                             Layout.fillWidth: true; wrapMode: Text.Wrap
                             visible: !!page.draft.potatoGraphic
-                            text: qsTr("0%: native · 50%: light · 100%: strongest. Only eligible textures change; render resolution is untouched.")
+                            text: qsTr("0%: original upload · 50%: half blend · 100%: full resampled effect. Unsupported or translucent uploads pass through unchanged.")
                             color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                         }
                     }
                     Text {
                         Layout.fillWidth: true; wrapMode: Text.Wrap
-                        text: qsTr("Automatic mip sampling on the selected OpenGL / GLES game drawable. Opaque mipmapped HUD or RGB data maps may also change. Separate Qt windows, blended draws, protected textures, unsupported sampling and existing LOD/anisotropic overrides stay native. DirectX and Vulkan currently keep the original textures. Separate from resolution; no profile reset or FPS promise.")
+                        text: qsTr("ENIGMA-style resampling applies only to eligible opaque RGB/RGBA unsigned-byte full 2D uploads on the selected OpenGL / GLES game drawable. Translucent images, PBOs, custom unpack layouts, subimage uploads, and unsupported formats pass through unchanged. DirectX and Vulkan keep original textures. Separate from resolution and the visual frame shader; no FPS promise.")
                         color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                     }
                     Text {
@@ -744,10 +722,6 @@ Rectangle {
                         visible: !!page.draft.potatoGraphic || !!Engine.metrics.potatoGraphicEnabled || page.textureDraftChanged
                         Layout.fillWidth: true; wrapMode: Text.Wrap
                         text: page.potatoStatus()
-                            + (Engine.metrics.potatoGraphicEnabled ? "\n" + qsTr("Inspected calls: ") + (Engine.metrics.textureInspected || 0)
-                                + qsTr(" · Sampler-inspection calls: ") + (Engine.metrics.textureEligibleDraws || 0)
-                                + "\n" + qsTr("Runtime prepared draws: ") + (Engine.metrics.textureDraws || 0)
-                                + qsTr(" · Bindings: ") + (Engine.metrics.textureBindings || 0) + qsTr(" (not measured game pixels or FPS)") : "")
                         color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                     }
                     Rectangle { Layout.fillWidth: true; height: 1; color: page.bsiTheme.colors.seperator }
@@ -761,7 +735,7 @@ Rectangle {
                     }
                     Text {
                         Layout.fillWidth: true; wrapMode: Text.Wrap
-                        text: qsTr("Display resolution only, and optional. It lowers the pixels the game draws; the Potato strength slider changes how the finished frame looks. On this emulator it is the slider that does the work: the switch above needs mipmapped textures, and this game presents single-level ones, so the slider is not a substitute for that switch — it is the part that visibly changes the image.")
+                        text: qsTr("Display resolution only, and optional. It changes the game's render dimensions. Texture-upload Potato opacity is separate and does not change the visual frame shader.")
                         color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                     }
                     Native.UiRowLayout {
@@ -967,9 +941,9 @@ Rectangle {
                     : page.resolutionDraftChanged && !page.keepCurrentDisplay && page.resolutionPreview.ok && page.resolutionPreview.displayChanged
                         ? qsTr("Save changes to review the restart prompt")
                         : !page.pEnableSave && Engine.saved.potatoGraphic && page.textureStrength(Engine.saved) === 0
-                            ? qsTr("Potato strength 0%; native sampling")
+                            ? qsTr("Potato opacity 0%; original uploads pass through")
                             : !page.pEnableSave && Engine.saved.potatoGraphic && !Number(Engine.metrics.textureDraws || 0)
-                                ? qsTr("Potato saved; no texture override confirmed") : qsTr("Effects apply after saving")
+                                ? qsTr("Potato saved; waiting for eligible texture uploads") : qsTr("Effects apply after saving")
                 color: page.bsiTheme.colors.primary20; font: page.bsiTheme.fonts.bodySmall
             }
             Native.UiButton {

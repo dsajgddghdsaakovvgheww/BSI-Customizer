@@ -4,6 +4,7 @@
 #include "GlTextureProvenance.h"
 #include "GlTransferAudit.h"
 #include <memory>
+#include <vector>
 
 namespace BsiShaders {
 // Draw-scoped PRIVATE sampler substitution, not a final-image blur. The caller
@@ -63,6 +64,12 @@ public:
     // then require the SAME binding and a defined unprotected normalized color
     // image after native SUCCESS. No binding, parameter, pixel or error change.
     bool textureBinding(GlTextureBinding *out,bool requireColorImage=false);
+    // Prepare an ENIGMA-style CPU resampled upload only for ordinary 2D client
+    // memory with an opaque source image and default row/skip state. The returned
+    // vector is temporary input to the original upload call; unsupported layouts,
+    // PBOs, protected images and translucent data are passed through unchanged.
+    bool resampleUpload(unsigned target,int level,int width,int height,unsigned format,unsigned type,
+                        const void *pixels,int opacity,std::vector<unsigned char> *output);
     // Returns the number of bindings temporarily replaced for this draw.
     // Call end() AFTER the original draw; begin() already restores ACTIVE_TEXTURE
     // and rolls back every binding before propagating an inspection exception.

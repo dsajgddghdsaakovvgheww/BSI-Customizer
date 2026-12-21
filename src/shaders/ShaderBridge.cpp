@@ -358,8 +358,8 @@ QString ShaderBridge::diagnostics()const{
              m.value("textureDepthBypasses").toString(),m.value("textureBlendBypasses").toString(),
              m.value("textureSamplerBypasses").toString(),m.value("textureOtherBypasses").toString(),
              m.value("textureLastBypass").toString())+QLatin1Char('\n')+depthReport+QLatin1Char('\n')+producerReport+QLatin1Char('\n')+captureReport;
-    const auto policyReport=QStringLiteral("Texture sampling policy: %1. Compatibility inspects mipmapped color without a depth-test requirement; opaque mipmapped in-game HUD may also change, as may RGB-packed data maps. Saved Potato strength: %2% (0 = native, 100 = up to 3 mip levels). Strength does not make rejected resources eligible; prepared bindings are not measured game texture changes.")
-        .arg(m.value("texturePolicy").toString(),m.value("potatoStrength").toString());
+    const auto policyReport=QStringLiteral("Potato texture mode: ENIGMA-style box-average downsample and bilinear restore at upload time, blended by saved opacity (%1%). Only opaque RGB/RGBA unsigned-byte full 2D uploads on the selected OpenGL/GLES game drawable are eligible. Unsupported layouts, translucent images, PBOs, subimage uploads, and DirectX/Vulkan paths remain unchanged. This is separate from the visual frame shader.")
+        .arg(m.value("potatoStrength").toString());
     const auto build=bridgeInfo();
     return QStringLiteral("Native shader module: %1; capture=%2\n")
         .arg(build.value("moduleBuildRevision").toString(),build.value("moduleCaptureVersion").toString())
