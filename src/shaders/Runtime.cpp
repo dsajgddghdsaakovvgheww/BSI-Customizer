@@ -22,6 +22,7 @@ void Runtime::resetTextureEvidence(){
     state.textureTransferCalls=state.textureTransferInputs=0;
     state.textureDeferredCopies=state.textureDeferredInputs=0;state.textureDeferredAudit={};
     state.textureHookDrawCalls=state.textureHookTransferCalls=state.textureHookImageCopyCalls=state.textureHookNativeImageCalls=0;
+    state.textureUploadCalls=state.textureUploadsResampled=0;
     state.textureTransferAudit={};
     state.textureLastBypass.clear();state.textureProducerStatus.clear();
 }
@@ -147,7 +148,19 @@ void Runtime::textureTransferAuditReport(const GlTransferAttempt &attempt){
        ||!state.observed||family(state.renderer)!=RendererFamily::OpenGL)return;
     state.textureTransferAudit.note(attempt);
 }
+void Runtime::textureUploadReport(bool resampled,std::uint64_t revision){
+    std::lock_guard<std::mutex> lock(mutex);
+    if(!revision||revision!=textureRevision||!currentTexture.active())return;
+    ++state.textureUploadCalls;
+    if(resampled){
+        ++state.textureUploadsResampled;
+        state.textureStatus="ENIGMA-style Potato resampling was forwarded for eligible opaque GL/GLES texture uploads; existing textures are not retroactively changed.";
+    }else if(!state.textureUploadsResampled){
+        state.textureStatus="Texture-upload hook entries were observed, but none has yet qualified for resampling; unsupported or non-game contexts remain native.";
+    }
+}
 void Runtime::textureConsumerReport(unsigned inputs,std::uint64_t revision){
+
     std::lock_guard<std::mutex> lock(mutex);
     if(revision!=textureRevision||!currentTexture.active()||!state.observed||family(state.renderer)!=RendererFamily::OpenGL)return;
     ++state.textureConsumerDraws;state.textureConsumerInputs+=inputs;

@@ -39,6 +39,9 @@ public:
     GlTextureOverride(const GlTextureOverride &) = delete;
     GlTextureOverride &operator=(const GlTextureOverride &) = delete;
     bool initialize(ResolveGl resolve,void *user,std::string *error,bool externalProtectionPossible=false);
+    // Lightweight ENIGMA-style upload path. It needs only the current GL
+    // context's format/unpack queries, not the private-sampler API/version gate.
+    bool initializeUpload(ResolveGl resolve,void *user,std::string *error,bool externalProtectionPossible=false);
     // Read-only dependency capture, including single-level compositor inputs.
     // No sampler replacement, texture binding, pixel readback or GL error read.
     // Restores ACTIVE_TEXTURE on every path; caller still proves the route.

@@ -80,7 +80,8 @@ struct GlTextureOverride::Impl {
     GL_FUNCTION(void,BindSampler,(U,U))
     GL_FUNCTION(void,GenerateMipmap,(U))
 #undef GL_FUNCTION
-    bool ready=false,es=false,anisotropic=false,srgbDecode=false,minmax=false,protectedTextures=false;
+    bool ready=false,uploadReady=false,es=false,anisotropic=false,srgbDecode=false,minmax=false,protectedTextures=false;
+    bool protectedContext=false,unpackBufferSupported=false,unpackRowsSupported=false,unpackImagesSupported=false;
     // Chain generation. generateAvailable is qualified from the API version or
     // the FBO extension below; it is never inferred from a resolver pointer,
     // because a resolver may return a stub for a symbol that does not exist.
@@ -279,6 +280,59 @@ struct GlTextureOverride::Impl {
 };
 GlTextureOverride::GlTextureOverride():impl(std::make_unique<Impl>()){}
 GlTextureOverride::~GlTextureOverride()=default;
+bool GlTextureOverride::initializeUpload(ResolveGl resolve,void *user,std::string *error,bool externalProtectionPossible){
+    auto &g=*impl;if(g.uploadReady)return true;
+    const auto fail=[&](const char *message){if(error)*error=message;return false;};
+    if(!resolve)return fail("Texture upload resampling needs a current GL context.");
+    g.GetString=reinterpret_cast<Impl::GetStringType>(resolve("glGetString",user));
+    g.GetIntegerv=reinterpret_cast<Impl::GetIntegervType>(resolve("glGetIntegerv",user));
+    g.GetTexParameteriv=reinterpret_cast<Impl::GetTexParameterivType>(resolve("glGetTexParameteriv",user));
+    if(!g.GetString||!g.GetIntegerv||!g.GetTexParameteriv)
+        return fail("Texture upload resampling is missing required GL state queries.");
+    const auto *raw=g.GetString(0x1f02);if(!raw)return fail("GL version could not be identified for texture uploads.");
+    const std::string version(reinterpret_cast<const char*>(raw));
+    g.es=version.find("OpenGL ES")!=std::string::npos;
+    int major=0,minor=0;const auto first=version.find_first_of("0123456789");
+    if(first==std::string::npos||std::sscanf(version.c_str()+first,"%d.%d",&major,&minor)!=2||major<1)
+        return fail("GL upload version could not be qualified.");
+    g.GetStringi=reinterpret_cast<Impl::GetStringiType>(resolve("glGetStringi",user));
+    const bool indexed=major>=3&&g.GetStringi;
+    const auto hasExtension=[&](const char *name){
+        if(major>=3&&!indexed)return false; // never query legacy GL_EXTENSIONS in a core context
+        if(indexed){
+            g.GetIntegerv(0x821d,&g.extensionCount);
+            if(g.extensionCount<0||g.extensionCount>4096)return false;
+            for(I i=0;i<g.extensionCount;++i){const auto *value=g.GetStringi(0x1f03,U(i));
+                if(!value)return false;
+                if(std::strcmp(reinterpret_cast<const char*>(value),name)==0)return true;
+            }
+            return false;
+        }
+        const auto *list=g.GetString(0x1f03);
+        if(!list)return false;
+        const std::string extensions(reinterpret_cast<const char*>(list));
+        const std::string token(name);std::size_t at=0;
+        while((at=extensions.find(token,at))!=std::string::npos){
+            const bool left=at==0||extensions[at-1]==' ';
+            const auto end=at+token.size();const bool right=end==extensions.size()||extensions[end]==' ';
+            if(left&&right)return true;
+            at=end;
+        }
+        return false;
+    };
+    g.protectedTextures=hasExtension("GL_EXT_protected_textures");
+    // The caller has already proved the current EGL context/surface unprotected.
+    // If GL exposes protected texture objects, inspect the context and bound
+    // object too; otherwise this API has no texture-level protection facility.
+    if(g.protectedTextures&&major>=3){I flags=0;g.GetIntegerv(0x821e,&flags);g.protectedContext=(flags&0x10)!=0;}
+    (void)externalProtectionPossible;
+    const bool desktopUnpackRows=!g.es&&(major>1||(major==1&&minor>=2)||hasExtension("GL_EXT_unpack_subimage"));
+    g.unpackRowsSupported=desktopUnpackRows||(g.es&&(major>=3||hasExtension("GL_EXT_unpack_subimage")));
+    g.unpackImagesSupported=(!g.es&&(major>1||(major==1&&minor>=2)))||(g.es&&major>=3);
+    g.unpackBufferSupported=(g.es&&major>=3)||(!g.es&&(major>2||(major==2&&minor>=1)
+        ||hasExtension("GL_ARB_pixel_buffer_object")||hasExtension("GL_EXT_pixel_buffer_object")));
+    g.uploadReady=true;return true;
+}
 bool GlTextureOverride::initialize(ResolveGl resolve,void *user,std::string *error,bool externalProtectionPossible){
     auto &g=*impl;
     if(g.ready)return true;
@@ -484,17 +538,21 @@ bool GlTextureOverride::resampleUpload(unsigned target,int level,int width,int h
                                        const void *pixels,int opacity,std::vector<unsigned char> *output){
     if(!output)return false;
     output->clear();auto &g=*impl;
-    if(!g.ready||target!=0x0de1||!pixels||type!=0x1401||level<0||level>12
+    if(!g.uploadReady||g.protectedContext||target!=0x0de1||!pixels||type!=0x1401||level<0||level>12
        ||width<64||height<64||width>2048||height>2048||opacity<1||opacity>100)return false;
     I boundTexture=0;g.GetIntegerv(0x8069,&boundTexture);if(boundTexture<=0)return false;
     if(g.protectedTextures){I protectedImage=1;g.GetTexParameteriv(target,0x8bfa,&protectedImage);if(protectedImage)return false;}
     const int bpp=(format==0x1907||format==0x80e0)?3:(format==0x1908||format==0x80e1)?4:0;
     if(!bpp)return false;
-    // PBOs contain offsets rather than client pointers; never dereference them.
-    I pbo=0;g.GetIntegerv(0x88ef,&pbo);if(pbo)return false;
+    // PBO pointers are offsets, never client memory. Query only when the API
+    // actually supports pixel unpack buffers (older GLES does not).
+    if(g.unpackBufferSupported){I pbo=0;g.GetIntegerv(0x88ef,&pbo);if(pbo)return false;}
     I rowLength=0,skipRows=0,skipPixels=0,alignment=4,skipImages=0,imageHeight=0;
-    g.GetIntegerv(0x0cf2,&rowLength);g.GetIntegerv(0x0cf3,&skipRows);g.GetIntegerv(0x0cf4,&skipPixels);
-    g.GetIntegerv(0x0cf5,&alignment);g.GetIntegerv(0x806d,&skipImages);g.GetIntegerv(0x806e,&imageHeight);
+    g.GetIntegerv(0x0cf5,&alignment);
+    if(g.unpackRowsSupported){
+        g.GetIntegerv(0x0cf2,&rowLength);g.GetIntegerv(0x0cf3,&skipRows);g.GetIntegerv(0x0cf4,&skipPixels);
+    }
+    if(g.unpackImagesSupported){g.GetIntegerv(0x806d,&skipImages);g.GetIntegerv(0x806e,&imageHeight);}
     if(rowLength||skipRows||skipPixels||skipImages||imageHeight
        ||(alignment!=1&&alignment!=2&&alignment!=4&&alignment!=8))return false;
     if(!g.es){I swapBytes=0,lsbFirst=0;g.GetIntegerv(0x0cf0,&swapBytes);g.GetIntegerv(0x0cf1,&lsbFirst);
