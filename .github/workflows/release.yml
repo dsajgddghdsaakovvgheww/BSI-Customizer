@@ -53,7 +53,8 @@ env:
   # that only builds and verifies the EXE (the publish step below uses the
   # script directly).
   BSI_NO_UPDATER: "1"
-  BSI_SKIN_REFERENCE_DIR: ${{ github.workspace }}/player-ui-source
+  # Optional player UI sources are not available from the old external repo.
+  BSI_SKIN_REFERENCE_DIR: ''
 
 jobs:
   build-windows:
@@ -138,15 +139,8 @@ jobs:
           "exe_name=BSI-Customizer-$version-win64.exe" >> $env:GITHUB_OUTPUT
           "setup_name=BSI-Customizer-$version-setup.exe" >> $env:GITHUB_OUTPUT
 
-      - name: Checkout pinned player UI source contracts (data only)
-        uses: actions/checkout@v5
-        with:
-          repository: husainprime20/src-code
-          ref: ee557954ee9e1a251f20fe667d2bbcc1f711d26b
-          path: player-ui-source
-          persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: '/*.qml'
+      # The reference-only player source repository is unavailable; this job
+      # still builds/tests the Customizer and release artifacts without it.
 
       - name: Install Qt 5 tools for the separate regular shader module
         uses: jurplel/install-qt-action@v4.3.1
