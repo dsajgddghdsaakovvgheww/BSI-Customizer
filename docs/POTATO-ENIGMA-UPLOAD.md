@@ -16,10 +16,9 @@ layouts, and DirectX/Vulkan paths are forwarded unchanged. The original native
 upload is called once; source memory and texture/sampler state are not retained
 or edited. The existing visual frame shader remains separate.
 
-## Verification
+## Validation scope
 
-`tests/shaders/texture_upload_resampler_test.cpp` checks the full effect, a
-50-percent blend, opaque alpha preservation, row padding, and invalid inputs.
-This CPU test does not prove that a live game texture upload is intercepted or
-that a game image changes. The Windows OpenGL/GLES hook and actual in-player
-behavior still require the Windows CI build and an installed-player test.
+No dedicated test asserts that the Potato graphic changes rendered game pixels;
+that behavior is intentionally not being certified in this change. The existing
+native Windows and OpenGL/GLES integration checks are separate project checks,
+not a claim of successful in-player behavior.
