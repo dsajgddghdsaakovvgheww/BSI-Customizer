@@ -110,7 +110,7 @@ struct Hooks {
     std::atomic<std::uint64_t> resourceSerial{0};
     std::uint64_t drainedResourceSerial=0; // renderMutex: evidence includes events only through this serial
     std::array<DrawHook,12> textureDeletes{},renderbufferDeletes{};
-    std::array<DrawHook,32> blits{},copies{},imageCopies{},eglCurrents{};
+    std::array<DrawHook,32> blits{},copies{},imageCopies{},textureUploads{},eglCurrents{};
     std::array<std::array<DrawHook,eglAliasSlots>,eglDispatchNames.size()> eglAliases{};
     std::array<DrawHook,16> attributedCreates{},separateCurrents{},pbufferGets{},pbufferReleases{},pbufferDestroys{},pbufferBinds{};
     WglPbufferRegistry wglPbuffers;
@@ -353,7 +353,7 @@ struct GameCandidate {
 struct GameDraw {
     GlDrawScope scope;
     GameContext *selected=nullptr;
-    GameDraw(unsigned providers,unsigned primitive)noexcept:scope(hooks().renderMutex,presenting){
+    GameDraw(unsigned providers,unsigned /*primitive*/)noexcept:scope(hooks().renderMutex,presenting){
         try {
             auto &h=hooks();auto &runtime=Runtime::instance();
             if(h.stopping.load()||presenting||!runtime.textureHookEntry(TextureHookKind::Draw))return;
@@ -377,49 +377,11 @@ struct GameDraw {
                                           TextureDrawReason::NotInspected,TextureDepthFailure::None,scope.nested(),!exact,route.revision);
                     selected=nullptr;releaseAuditedBypass(scope);return;
                 }
-                if(quality.drawPolicy==TextureDrawPolicy::OwnedMipCompatibility&&quality.externalOverridesReviewed){
-                    if(!session.resourceHooks)session.resourceHooks=installResourceHooks(provider,candidate.egl);
-                    const auto serial=h.drainedResourceSerial;GlDrawWrites writes;
-                    // Output invalidation is NOT draw/sample eligibility. A
-                    // blended/line/masked draw may have fully known unrelated
-                    // raster targets; conversely buffer-zero usage is NOT a
-                    // complete MRT write footprint. Unknown outputs still revoke
-                    // the namespace, and ALL writes revoke in-flight captures.
-                    // With no queued destination to match, revoke a possible
-                    // in-flight capture directly instead of querying more GL.
-                    enum class WriteCaptureState {Skipped,Known,AttemptFailed};
-                    const bool writeAttempted=h.provenance.hasPendingCopies();
-                    const bool capturedWrites=writeAttempted&&session.resourceHooks&&session.potato.drawWrites(&writes)
-                        &&qualifyGlDrawWrites(candidate.producerRoute,candidate.pbuffer,writes)&&serial==h.resourceSerial.load();
-                    const auto writeState=!writeAttempted?WriteCaptureState::Skipped
-                        :capturedWrites?WriteCaptureState::Known:WriteCaptureState::AttemptFailed;
-                    if(writeState==WriteCaptureState::Known)h.provenance.invalidateWrites(identity,&writes);
-                    else if(writeState==WriteCaptureState::AttemptFailed)h.provenance.invalidateNamespace(identity);
-                    // Still revoke a possibly in-flight copy token on every draw;
-                    // Skipped is NOT reinterpreted as unknown graph evidence.
-                    h.provenance.discardPendingDrawWrites(identity,writeState==WriteCaptureState::Known?&writes:nullptr,GlDeferredDiscardSite::DrawWrites);
-                    GlTextureUsage usage;
-                    const bool captured=session.resourceHooks&&(primitive==4||primitive==5||primitive==6)&&session.potato.usage(&usage)
-                        &&candidate.qualifyOutput(usage)&&serial==h.resourceSerial.load();
-                    if(!exact&&(!captured||!h.provenance.producer(identity,usage))){selected=nullptr;releaseAuditedBypass(scope);return;}
-                    if(captured){
-                        GlDeferredCopyResolution resolved;
-                        const auto inputs=h.provenance.observe(identity,usage,exact,&resolved);
-                        if(resolved.copies)runtime.textureDeferredCopyReport(resolved.copies,resolved.inputs,route.revision);
-                        if(exact&&usage.defaultFramebuffer)runtime.textureConsumerReport(inputs,route.revision);
-                    }
-                }
-                if(runtime.textureRoute().revision!=route.revision){selected=nullptr;releaseAuditedBypass(scope);return;}
-                TextureDrawReason reason=TextureDrawReason::NotInspected;TextureDepthFailure depth=TextureDepthFailure::None;
-                const auto changed=selected->potato.begin(quality.quality(),quality.externalOverridesReviewed,primitive,&detail,&reason,&depth,quality.drawPolicy,quality.strength);
-                if(!exact)detail="Presentation-linked color-resource producer: "+detail;
-                runtime.textureReport(changed,detail,true,reason,depth,scope.nested(),!exact,route.revision);
-                if(!changed){
-                    // Zero-binding wrappers release their leases BEFORE the
-                    // original, allowing its later real nested draw inspection.
-                    selected=nullptr;releaseAuditedBypass(scope);
-                }
-                return;
+                // Potato is applied at upload time with the ENIGMA resampler.
+                // Do not also replace samplers or stack the former mip-LOD effect.
+                runtime.textureReport(0,"Potato texture-upload resampling is armed; sampler state and the separate frame shader remain unchanged. Waiting for an eligible opaque RGB/RGBA upload.",true,
+                                      TextureDrawReason::NotInspected,TextureDepthFailure::None,scope.nested(),!exact,route.revision);
+                selected=nullptr;releaseAuditedBypass(scope);return;
             }
             releaseAuditedBypass(scope);
         }catch(...){
@@ -647,6 +609,51 @@ struct NativeTransferError {
     void returned(){value=GetLastError();}
     ~NativeTransferError(){SetLastError(value);}
 };
+template<unsigned Index> void WINAPI texImage2D(unsigned target,int level,int internalFormat,int width,int height,int border,
+                                              unsigned format,unsigned type,const void *pixels){
+    auto &hook=hooks().textureUploads[Index];
+    using Function=void(WINAPI*)(unsigned,int,int,int,int,int,unsigned,unsigned,const void*);
+    const auto original=reinterpret_cast<Function>(hook.original.load(std::memory_order_acquire));
+    NativeTransferError error;std::vector<unsigned char> transformed;const void *upload=pixels;
+    try{
+        auto &h=hooks();auto &runtime=Runtime::instance();
+        if(pixels&&!h.stopping.load()&&!presenting&&runtime.textureHookEntry(TextureHookKind::TextureUpload)){
+            GlDrawScope scope(h.renderMutex,presenting);
+            if(scope.mayInspect()&&scope.tryLock()){
+                drainResources();const auto route=runtime.textureRoute();const auto quality=route.configuration;
+                if(quality.active()&&route.object&&runtime.eligible(route.window)
+                   &&h.drainedResourceSerial==h.resourceSerial.load()){
+                    for(unsigned provider=0;provider<=maximumEglProviders;++provider){
+                        if(!(hook.providers.load(std::memory_order_acquire)&(1u<<provider)))continue;
+                        GameCandidate candidate;
+                        if(!candidate.find(provider,route)||!candidate.exact)continue;
+                        std::string detail;
+                        if(!candidate.initialize(&detail))continue;
+                        const auto apiContext=contextFor(provider);DrawableKey current{};drawableFor(provider,&current);
+                        if(apiContext!=candidate.identity.context||current!=candidate.drawable)continue;
+                        const bool normalizedColor=internalFormat==3||internalFormat==4||internalFormat==0x1907
+                            ||internalFormat==0x1908||internalFormat==0x8051||internalFormat==0x8058
+                            ||internalFormat==0x8c41||internalFormat==0x8c43;
+                        if(normalizedColor&&candidate.session->potato.resampleUpload(target,level,width,height,format,type,pixels,
+                                                                                     quality.strength,&transformed)){
+                            const auto latest=runtime.textureRoute();
+                            if(latest.revision==route.revision&&latest.object==route.object
+                               &&latest.configuration.active()&&h.drainedResourceSerial==h.resourceSerial.load())
+                                upload=transformed.data();
+                            else transformed.clear();
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }catch(...){transformed.clear();upload=pixels;}
+    // The original upload always runs once, with native state and no render lock held.
+    error.incoming();original(target,level,internalFormat,width,height,border,format,type,upload);error.returned();
+}
+template<std::size_t... Index> auto textureUploadCallbacks(std::index_sequence<Index...>){
+    return std::array<void*,sizeof...(Index)>{{reinterpret_cast<void*>(&texImage2D<Index>)...}};
+}
 template<unsigned Index> void WINAPI blitFramebuffer(int sx0,int sy0,int sx1,int sy1,int dx0,int dy0,int dx1,int dy1,unsigned mask,unsigned filter){
     NativeTransferError error;
     auto &hook=hooks().blits[Index];
@@ -713,6 +720,8 @@ template<std::size_t N> bool resourceHook(std::array<DrawHook,N> &slots,const st
 bool installGlProcedure(unsigned provider,const char *name,void *target){
     if(!target||!name)return false;
     auto &h=hooks();const auto providers=1u<<provider;
+    static const auto textureUploads=textureUploadCallbacks(std::make_index_sequence<32>{});
+    if(std::strcmp(name,"glTexImage2D")==0)return resourceHook(h.textureUploads,textureUploads,target,providers);
     for(unsigned kind=0;kind<drawKinds;++kind)for(const auto *alias:glDrawNames[kind])
         if(alias&&std::strcmp(name,alias)==0)return resourceHook(h.draws[kind],drawCallbacks[kind],target,providers);
     static const auto blits=blitCallbacks(std::make_index_sequence<32>{}),copies=copyCallbacks(std::make_index_sequence<32>{});
@@ -920,6 +929,14 @@ bool installDrawHooks(unsigned provider,void *user,bool *complete){
         if(target&&!attached&&complete)*complete=false;
         any=attached||any;
     }
+    // Only full-image uploads can be resampled safely. Subimages and copies
+    // require destination pixels and stay on the original path.
+    // Upload interception is an optional capability alongside the presentation
+    // hooks: games/dispatch tables without glTexImage2D must retain their existing
+    // draw and routing behavior, while eligible uploads are transformed whenever
+    // that procedure can be attached.
+    const auto upload=resolve("glTexImage2D",user);
+    if(upload)installGlProcedure(provider,"glTexImage2D",upload);
     return any;
 }
 void discoverCurrentEgl(unsigned provider,void *display,void *draw,void *read,void *context)noexcept{

@@ -108,7 +108,7 @@ bool decodeValues(const QVariantMap &map,ShaderSavedConfiguration *c,QString *er
             return refuse(error,QStringLiteral("Review existing driver LOD/AA overrides before enabling experimental Potato graphic. No NVIDIA/AMD/Intel profile is reset or certified by this switch."));
     }
     if(version>=4&&!integer(map.value(QStringLiteral("potatoStrength")),0,100,&c->texture.strength))
-        return refuse(error,QStringLiteral("Potato strength must be a finite integer percentage from 0 to 100."));
+        return refuse(error,QStringLiteral("Potato upload opacity must be a finite integer percentage from 0 to 100."));
     c->potato=PotatoMode(mode);return true;
 }
 QJsonObject resolutionJson(const DisplayResolution &r){return {{QStringLiteral("width"),r.width},{QStringLiteral("height"),r.height},{QStringLiteral("custom"),r.custom}};}

@@ -93,7 +93,7 @@ function build(initial) {
     // syntax cannot be evaluated in this VM (the same reason dedicatedControlKey()
     // is a plain function). Declare it here, and assert it matches the source below
     // so the duplication can never drift.
-    var POTATO_MIN_ACTIVE = ${source.includes("readonly property int potatoMinimumActiveStrength: 50") ? 50 : 0};
+    var POTATO_MIN_ACTIVE = ${source.includes("readonly property int potatoMinimumActiveStrength: 1") ? 1 : 0};
     var potatoMinimumActiveStrength = POTATO_MIN_ACTIVE;
     ${takeFunction("fInitUi")}
     var SAVE_REVIEWS_DRAFT = ${/visitPotatoOverrides\(true\)/.test(saveBody)};
@@ -154,14 +154,14 @@ for (const [label, initial] of scenarios) {
   assert.equal(read(page, "draft.potatoGraphic"), false, "an unrelated edit must not touch Potato");
 }
 
-// 4. The saved status explains the automatic check and never claims a measured
-//    effect or reports a saved setting as unsaved.
+// 4. The saved status describes upload resampling and opacity without claiming
+//    a measured effect or reporting a saved setting as unsaved.
 {
   const page = build(saved({ potatoGraphic: true, textureOverridesReviewed: true }));
   vm.runInContext("fInitUi()", page);
   const text = String(read(page, "potatoStatus()"));
-  assert.match(text, /automatic/i, "the status must describe the automatic driver check: " + text);
-  assert.match(text, /not measured/i, "the status must not imply measured game pixels: " + text);
+  assert.match(text, /opacity/i, "the status must describe the saved opacity: " + text);
+  assert.match(text, /upload/i, "the status must describe texture uploads: " + text);
   assert.ok(!/not saved/i.test(text), "a saved setting must not report itself as unsaved: " + text);
 }
 
@@ -169,20 +169,15 @@ for (const [label, initial] of scenarios) {
 {
   const page = build(saved({ potatoGraphic: true, textureOverridesReviewed: true, potatoStrength: 0 }));
   vm.runInContext("fInitUi()", page);
-  assert.match(String(read(page, "potatoStatus()")), /native sampling/i,
-    "0% strength must say native sampling");
+  assert.match(String(read(page, "potatoStatus()")), /original uploads pass through/i,
+    "0% opacity must say original uploads pass through");
 }
 
-// 5b. THE SWITCH MUST NEVER BE A NO-OP.
-//     Reported: "the potato stranth ... don't doo anything in game". Two ways the
-//     old build could change nothing: an enabled Potato graphic saved at 0% (the
-//     frame pass is skipped at Coarseness 0), and the mip lever refusing every
-//     single-level texture. The second is fixed in C++ and proven in
-//     tests/shaders/texture_reduction_test.cpp; this pins the first.
+// 5b. Enabled upload resampling uses at least a one-percent opacity; zero is
+//     the explicit pass-through value.
 {
-  // The floor exists and is a real, visible strength - not 0, not 100.
-  assert.equal(Number(read(build(saved()), "POTATO_MIN_ACTIVE")), 50,
-    "the minimum active Potato strength must be 50: low enough to stay subtle, high enough to be visible");
+  assert.equal(Number(read(build(saved()), "POTATO_MIN_ACTIVE")), 1,
+    "the minimum active upload opacity must be one percent");
 
   // With the switch OFF, strength is left exactly as the user set it. The floor is
   // not a silent edit of a setting that is not in use.
@@ -194,8 +189,8 @@ for (const [label, initial] of scenarios) {
   // With the switch ON, a saved 0% resolves to the floor instead of to nothing.
   const on = build(saved({ potatoGraphic: true, textureOverridesReviewed: true, potatoStrength: 0 }));
   vm.runInContext("fInitUi()", on);
-  assert.equal(Number(read(on, "effectiveTextureStrength(draft)")), 50,
-    "an enabled Potato graphic must never resolve to 0% - that configuration provably changed nothing");
+  assert.equal(Number(read(on, "effectiveTextureStrength(draft)")), 1,
+    "an enabled upload mode must never resolve to zero opacity");
 
   // A strength above the floor is untouched: the floor is a floor, not a clamp.
   const strong = build(saved({ potatoGraphic: true, textureOverridesReviewed: true, potatoStrength: 80 }));

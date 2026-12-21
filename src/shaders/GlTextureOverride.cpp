@@ -1,5 +1,6 @@
 #include "GlTextureOverride.h"
 #include "TextureReduction.h"
+#include "TextureUploadResampler.h"
 #include "GlTextureQuality.h"
 #include <algorithm>
 #include <array>
@@ -478,6 +479,35 @@ bool GlTextureOverride::textureBinding(GlTextureBinding *out,bool requireColorIm
         if(w<1||h<1||w>16384||h>16384||!colorFormat(format))return false;
     }
     *out={U(active-I(texture0)),U(texture)};return true;
+}
+bool GlTextureOverride::resampleUpload(unsigned target,int level,int width,int height,unsigned format,unsigned type,
+                                       const void *pixels,int opacity,std::vector<unsigned char> *output){
+    if(!output)return false;
+    output->clear();auto &g=*impl;
+    if(!g.ready||target!=0x0de1||!pixels||type!=0x1401||level<0||level>12
+       ||width<64||height<64||width>2048||height>2048||opacity<1||opacity>100)return false;
+    I boundTexture=0;g.GetIntegerv(0x8069,&boundTexture);if(boundTexture<=0)return false;
+    if(g.protectedTextures){I protectedImage=1;g.GetTexParameteriv(target,0x8bfa,&protectedImage);if(protectedImage)return false;}
+    const int bpp=(format==0x1907||format==0x80e0)?3:(format==0x1908||format==0x80e1)?4:0;
+    if(!bpp)return false;
+    // PBOs contain offsets rather than client pointers; never dereference them.
+    I pbo=0;g.GetIntegerv(0x88ef,&pbo);if(pbo)return false;
+    I rowLength=0,skipRows=0,skipPixels=0,alignment=4,skipImages=0,imageHeight=0;
+    g.GetIntegerv(0x0cf2,&rowLength);g.GetIntegerv(0x0cf3,&skipRows);g.GetIntegerv(0x0cf4,&skipPixels);
+    g.GetIntegerv(0x0cf5,&alignment);g.GetIntegerv(0x806d,&skipImages);g.GetIntegerv(0x806e,&imageHeight);
+    if(rowLength||skipRows||skipPixels||skipImages||imageHeight
+       ||(alignment!=1&&alignment!=2&&alignment!=4&&alignment!=8))return false;
+    if(!g.es){I swapBytes=0,lsbFirst=0;g.GetIntegerv(0x0cf0,&swapBytes);g.GetIntegerv(0x0cf1,&lsbFirst);
+        if(swapBytes||lsbFirst)return false;}
+    const int rowStride=(width*bpp+alignment-1)&~(alignment-1);
+    // Avoid changing transparent/UI images by checking the actual incoming
+    // client bytes; do not infer alpha from stale destination texture contents.
+    if(bpp==4){
+        const auto *bytes=static_cast<const unsigned char*>(pixels);
+        for(int y=0;y<height;++y){const auto *row=bytes+std::size_t(y)*std::size_t(rowStride);
+            for(int x=0;x<width;++x)if(row[std::size_t(x)*4+3]!=255)return false;}
+    }
+    return resampleTextureUpload(static_cast<const std::uint8_t*>(pixels),width,height,bpp,rowStride,opacity,output);
 }
 bool GlTextureOverride::transfer(const GlColorTransfer &call,GlTextureUsage *out,GlTransferDescriptor *failure){
     const auto stage=[&](GlTransferDescriptor value){if(failure)*failure=value;};

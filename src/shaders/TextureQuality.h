@@ -24,8 +24,8 @@ enum class TextureDepthFailure { None, TestDisabled, WritesDisabled, Never, Alwa
 struct TextureConfiguration {
     bool enabled=false,externalOverridesReviewed=false;
     TextureDrawPolicy drawPolicy=TextureDrawPolicy::DepthQualifiedScene;
-    // Saved percentage, independent of visual effects and render resolution.
-    // 100 preserves the original On setting (up to 3 mip levels); 0 is native.
+    // Saved opacity percentage, independent of visual frame effects and size.
+    // 100 uses the full upload resample; 0 passes original bytes through.
     int strength=100;
     bool valid()const{return strength>=0&&strength<=100;}
     bool active()const{return enabled&&valid()&&strength>0;}

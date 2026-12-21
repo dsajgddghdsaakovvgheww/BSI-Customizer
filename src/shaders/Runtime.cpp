@@ -114,13 +114,11 @@ void Runtime::setTexture(const TextureConfiguration &settings){
     if(currentTexture.enabled==settings.enabled&&currentTexture.externalOverridesReviewed==settings.externalOverridesReviewed
        &&currentTexture.drawPolicy==settings.drawPolicy&&currentTexture.strength==settings.strength)return;
     currentTexture=settings;state.texturePolicy=settings.drawPolicy;resetTextureEvidence();
-    state.textureStatus=!settings.enabled?"Potato graphic is off; native texture sampling retained.":
-        !settings.strength?"Potato strength is 0%; native texture sampling retained. No texture reduction is requested.":
+    state.textureStatus=!settings.enabled?"Potato graphic is off; original texture uploads are retained.":
+        !settings.strength?"Potato opacity is 0%; original uploads pass through unchanged.":
         state.observed&&family(state.renderer)!=RendererFamily::OpenGL?
-        "Potato graphic is not implemented for the observed DirectX/Vulkan texture-binding path. Original textures are retained; presentation shaders remain independent.":
-        settings.drawPolicy==TextureDrawPolicy::OwnedMipCompatibility?
-        "Potato graphic saved: depth-independent owned-mip compatibility. Waiting for eligible sampled color mips; no game texture change is confirmed yet.":
-        "Potato graphic saved. Waiting for a qualified owned GL/GLES scene draw; no texture reduction is confirmed yet.";
+        "Potato upload resampling is supported only on the observed OpenGL/GLES path; DirectX/Vulkan uploads remain untouched. Frame shaders are independent.":
+        "Potato graphic saved. Waiting for an eligible opaque RGB/RGBA OpenGL/GLES texture upload; unsupported uploads remain unchanged.";
 }
 TextureConfiguration Runtime::texture(){std::lock_guard<std::mutex> lock(mutex);return currentTexture;}
 TextureRoute Runtime::textureRoute(){
@@ -138,6 +136,7 @@ bool Runtime::textureHookEntry(TextureHookKind kind,std::uint64_t *revision){
         case TextureHookKind::ColorTransfer:++state.textureHookTransferCalls;break;
         case TextureHookKind::NamedImageCopy:++state.textureHookTransferCalls;++state.textureHookImageCopyCalls;break;
         case TextureHookKind::NativeImageBinding:++state.textureHookTransferCalls;++state.textureHookNativeImageCalls;break;
+        case TextureHookKind::TextureUpload:break;
         }
     }
     return true;

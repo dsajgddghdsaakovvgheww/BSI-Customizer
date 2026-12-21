@@ -191,27 +191,23 @@ def main():
     assert 'objectName: "shaderPotatoCoarseness"' in source, \
         "the page must expose the frame slider next to the presets"
 
-    # TWO CONTROLS MUST NEVER SHARE A NAME. The player sent a screenshot of the
-    # Graphics tab showing "Potato strength 100" immediately above "Potato graphic"
-    # and a second "Potato strength 0%" - and reported it as "2 slider of same
-    # thing you don't remove it yet". They were right: the frame pass and the
-    # texture lever were both labelled Potato strength. They are different effects
-    # with different failure modes, so they must read as different controls.
-    assert source.count('text: qsTr("Potato strength")') == 1, \
-        "exactly one control may be called Potato strength; the frame pass is Frame flattening"
+    # The former frame-shader control is now explicitly named for that separate
+    # effect. Upload resampling has its own switch and an opacity slider.
     assert 'text: qsTr("Frame flattening")' in source, \
         "the frame pass must be named for what it does"
     assert 'text: qsTr("Potato graphic")' in source, \
         "the texture switch keeps its own name"
-    # And the texture strength must not be visible while its switch is off: a
-    # disabled slider under the other potato slider is the pair that was reported.
+    assert 'text: qsTr("Texture effect opacity")' in source, \
+        "the upload opacity row must not be confused with frame flattening"
+    assert 'Accessible.name: qsTr("Texture effect opacity")' in source, \
+        "the upload opacity slider needs an accessible label"
     assert 'objectName: "shaderPotatoStrengthRow"' in source and \
         'visible: !!page.draft.potatoGraphic' in source, \
-        "the texture strength row must hide while Potato graphic is off"
-    assert 'onMoved: page.setValue("coarseness", Math.round(value))' in source, \
-        "the Potato slider must write the coarseness control itself"
-    assert "value: page.draft.coarseness || 0" in source, \
-        "the Potato slider must read the coarseness control itself"
+        "the upload opacity row must hide while Potato graphic is off"
+    assert 'onMoved: page.setValue("potatoStrength", Math.round(value))' in source, \
+        "the opacity slider must write the upload blend value"
+    assert "value: page.textureStrength(page.draft)" in source, \
+        "the opacity slider must read the upload blend value"
     # The dedicated row uses the SAME naming scheme as the generic rows, so the page
     # has one convention and the Qt UI test can inspect it the same way. It also needs
     # its own Reset, which the generic rows get from the Repeater.
