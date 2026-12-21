@@ -931,9 +931,13 @@ bool installDrawHooks(unsigned provider,void *user,bool *complete){
     }
     // Only full-image uploads can be resampled safely. Subimages and copies
     // require destination pixels and stay on the original path.
-    const auto upload=resolve("glTexImage2D",user);const bool uploadAttached=installGlProcedure(provider,"glTexImage2D",upload);
-    if(upload&&!uploadAttached&&complete)*complete=false;
-    return any&&uploadAttached;
+    // Upload interception is an optional capability alongside the presentation
+    // hooks: games/dispatch tables without glTexImage2D must retain their existing
+    // draw and routing behavior, while eligible uploads are transformed whenever
+    // that procedure can be attached.
+    const auto upload=resolve("glTexImage2D",user);
+    if(upload)installGlProcedure(provider,"glTexImage2D",upload);
+    return any;
 }
 void discoverCurrentEgl(unsigned provider,void *display,void *draw,void *read,void *context)noexcept{
     auto &h=hooks();if(!provider||!display||!context||h.stopping.load())return;
