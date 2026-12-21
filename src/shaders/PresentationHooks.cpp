@@ -84,7 +84,7 @@ struct GameContext {
     Renderer renderer=Renderer::Unknown;
     HWND window=nullptr;
     DrawableKey drawable{};
-    bool drawHooks=false,resourceHooks=false;
+    bool drawHooks=false,resourceHooks=false,uploadReady=false;
 };
 struct DrawHook {void *target=nullptr;std::atomic<void*> original{nullptr};std::atomic<unsigned> providers{0},contracts{0};};
 struct ResourceEvent {
@@ -110,7 +110,7 @@ struct Hooks {
     std::atomic<std::uint64_t> resourceSerial{0};
     std::uint64_t drainedResourceSerial=0; // renderMutex: evidence includes events only through this serial
     std::array<DrawHook,12> textureDeletes{},renderbufferDeletes{};
-    std::array<DrawHook,32> blits{},copies{},imageCopies{},textureUploads{},eglCurrents{};
+    std::array<DrawHook,32> blits{},copies{},imageCopies{},textureUploads{},textureSubUploads{},eglCurrents{};
     std::array<std::array<DrawHook,eglAliasSlots>,eglDispatchNames.size()> eglAliases{};
     std::array<DrawHook,16> attributedCreates{},separateCurrents{},pbufferGets{},pbufferReleases{},pbufferDestroys{},pbufferBinds{};
     WglPbufferRegistry wglPbuffers;
@@ -609,50 +609,101 @@ struct NativeTransferError {
     void returned(){value=GetLastError();}
     ~NativeTransferError(){SetLastError(value);}
 };
+// ENIGMA-style upload processing is intentionally separate from the sampler
+// inspector: it only needs a current, eligible player GL drawable and the
+// ordinary client-memory upload state. In particular it must not wait for the
+// first selected presentation callback (game textures are often uploaded first).
+bool preparePotatoUpload(unsigned providers,unsigned target,int level,int width,int height,
+                         unsigned format,unsigned type,const void *pixels,
+                         std::vector<unsigned char> *transformed,std::uint64_t *revision){
+    if(!transformed||!pixels)return false;
+    transformed->clear();auto &h=hooks();auto &runtime=Runtime::instance();
+    const auto route=runtime.textureRoute();const auto quality=route.configuration;
+    if(!quality.active())return false;
+    if(revision)*revision=route.revision;
+    for(unsigned provider=0;provider<=maximumEglProviders;++provider){
+        if(!(providers&(1u<<provider)))continue;
+        const auto context=contextFor(provider);if(!context)continue;
+        DrawableKey drawable{};const HWND window=drawableFor(provider,&drawable);
+        if(!window||!runtime.eligible(reinterpret_cast<std::uintptr_t>(window)))continue;
+        const auto renderer=rendererFor(provider);
+        if(family(renderer)!=RendererFamily::OpenGL||!runtime.accepts(renderer))continue;
+        auto *egl=provider?&h.egl[provider-1]:nullptr;
+        bool protectionPossible=false;
+        if(egl&&!unprotectedEgl(*egl,drawable,context,&protectionPossible))continue;
+        if(contextFor(provider)!=context)continue;
+        DrawableKey current{};drawableFor(provider,&current);if(current!=drawable)continue;
+        GlDrawScope scope(h.renderMutex,presenting);
+        if(!scope.mayInspect()||!scope.tryLock())continue;
+        drainResources();
+        const ContextKey key{provider,drawable.first,context};auto found=h.contexts.find(key);
+        if(found==h.contexts.end()){
+            if(h.contexts.size()>=16)continue;
+            found=h.contexts.emplace(key,std::make_unique<GameContext>()).first;
+        }
+        auto &session=*found->second;
+        session.window=window;session.drawable=drawable;session.renderer=renderer;
+        if(!session.uploadReady){
+            std::string detail;
+            session.uploadReady=session.potato.initializeUpload(resolve,egl,&detail,protectionPossible);
+        }
+        if(!session.uploadReady||contextFor(provider)!=context)continue;
+        if(!session.potato.resampleUpload(target,level,width,height,format,type,pixels,
+                                          quality.strength,transformed))continue;
+        const auto latest=runtime.textureRoute();
+        DrawableKey after{};drawableFor(provider,&after);
+        if(latest.revision!=route.revision||!latest.configuration.active()
+           ||after!=drawable||contextFor(provider)!=context||!runtime.eligible(reinterpret_cast<std::uintptr_t>(window))){
+            transformed->clear();continue;
+        }
+        return true;
+    }
+    return false;
+}
 template<unsigned Index> void WINAPI texImage2D(unsigned target,int level,int internalFormat,int width,int height,int border,
                                               unsigned format,unsigned type,const void *pixels){
     auto &hook=hooks().textureUploads[Index];
     using Function=void(WINAPI*)(unsigned,int,int,int,int,int,unsigned,unsigned,const void*);
     const auto original=reinterpret_cast<Function>(hook.original.load(std::memory_order_acquire));
     NativeTransferError error;std::vector<unsigned char> transformed;const void *upload=pixels;
+    std::uint64_t revision=0;bool changed=false;
     try{
         auto &h=hooks();auto &runtime=Runtime::instance();
-        if(pixels&&!h.stopping.load()&&!presenting&&runtime.textureHookEntry(TextureHookKind::TextureUpload)){
-            GlDrawScope scope(h.renderMutex,presenting);
-            if(scope.mayInspect()&&scope.tryLock()){
-                drainResources();const auto route=runtime.textureRoute();const auto quality=route.configuration;
-                if(quality.active()&&route.object&&runtime.eligible(route.window)
-                   &&h.drainedResourceSerial==h.resourceSerial.load()){
-                    for(unsigned provider=0;provider<=maximumEglProviders;++provider){
-                        if(!(hook.providers.load(std::memory_order_acquire)&(1u<<provider)))continue;
-                        GameCandidate candidate;
-                        if(!candidate.find(provider,route)||!candidate.exact)continue;
-                        std::string detail;
-                        if(!candidate.initialize(&detail))continue;
-                        const auto apiContext=contextFor(provider);DrawableKey current{};drawableFor(provider,&current);
-                        if(apiContext!=candidate.identity.context||current!=candidate.drawable)continue;
-                        const bool normalizedColor=internalFormat==3||internalFormat==4||internalFormat==0x1907
-                            ||internalFormat==0x1908||internalFormat==0x8051||internalFormat==0x8058
-                            ||internalFormat==0x8c41||internalFormat==0x8c43;
-                        if(normalizedColor&&candidate.session->potato.resampleUpload(target,level,width,height,format,type,pixels,
-                                                                                     quality.strength,&transformed)){
-                            const auto latest=runtime.textureRoute();
-                            if(latest.revision==route.revision&&latest.object==route.object
-                               &&latest.configuration.active()&&h.drainedResourceSerial==h.resourceSerial.load())
-                                upload=transformed.data();
-                            else transformed.clear();
-                        }
-                        break;
-                    }
-                }
-            }
+        if(original&&pixels&&!h.stopping.load()&&!presenting
+           &&runtime.textureHookEntry(TextureHookKind::TextureUpload)){
+            changed=preparePotatoUpload(hook.providers.load(std::memory_order_acquire),target,level,width,height,
+                                        format,type,pixels,&transformed,&revision);
+            if(changed)upload=transformed.data();
+            runtime.textureUploadReport(changed,revision);
         }
     }catch(...){transformed.clear();upload=pixels;}
-    // The original upload always runs once, with native state and no render lock held.
-    error.incoming();original(target,level,internalFormat,width,height,border,format,type,upload);error.returned();
+    (void)internalFormat; // The source pixel layout, not the requested storage, governs resampling.
+    error.incoming();if(original)original(target,level,internalFormat,width,height,border,format,type,upload);error.returned();
 }
 template<std::size_t... Index> auto textureUploadCallbacks(std::index_sequence<Index...>){
     return std::array<void*,sizeof...(Index)>{{reinterpret_cast<void*>(&texImage2D<Index>)...}};
+}
+template<unsigned Index> void WINAPI texSubImage2D(unsigned target,int level,int xoffset,int yoffset,int width,int height,
+                                                    unsigned format,unsigned type,const void *pixels){
+    auto &hook=hooks().textureSubUploads[Index];
+    using Function=void(WINAPI*)(unsigned,int,int,int,int,int,unsigned,unsigned,const void*);
+    const auto original=reinterpret_cast<Function>(hook.original.load(std::memory_order_acquire));
+    NativeTransferError error;std::vector<unsigned char> transformed;const void *upload=pixels;
+    std::uint64_t revision=0;bool changed=false;
+    try{
+        auto &h=hooks();auto &runtime=Runtime::instance();
+        if(original&&pixels&&xoffset==0&&yoffset==0&&!h.stopping.load()&&!presenting
+           &&runtime.textureHookEntry(TextureHookKind::TextureUpload)){
+            changed=preparePotatoUpload(hook.providers.load(std::memory_order_acquire),target,level,width,height,
+                                        format,type,pixels,&transformed,&revision);
+            if(changed)upload=transformed.data();
+            runtime.textureUploadReport(changed,revision);
+        }
+    }catch(...){transformed.clear();upload=pixels;}
+    error.incoming();if(original)original(target,level,xoffset,yoffset,width,height,format,type,upload);error.returned();
+}
+template<std::size_t... Index> auto textureSubUploadCallbacks(std::index_sequence<Index...>){
+    return std::array<void*,sizeof...(Index)>{{reinterpret_cast<void*>(&texSubImage2D<Index>)...}};
 }
 template<unsigned Index> void WINAPI blitFramebuffer(int sx0,int sy0,int sx1,int sy1,int dx0,int dy0,int dx1,int dy1,unsigned mask,unsigned filter){
     NativeTransferError error;
@@ -721,7 +772,9 @@ bool installGlProcedure(unsigned provider,const char *name,void *target){
     if(!target||!name)return false;
     auto &h=hooks();const auto providers=1u<<provider;
     static const auto textureUploads=textureUploadCallbacks(std::make_index_sequence<32>{});
+    static const auto textureSubUploads=textureSubUploadCallbacks(std::make_index_sequence<32>{});
     if(std::strcmp(name,"glTexImage2D")==0)return resourceHook(h.textureUploads,textureUploads,target,providers);
+    if(std::strcmp(name,"glTexSubImage2D")==0)return resourceHook(h.textureSubUploads,textureSubUploads,target,providers);
     for(unsigned kind=0;kind<drawKinds;++kind)for(const auto *alias:glDrawNames[kind])
         if(alias&&std::strcmp(name,alias)==0)return resourceHook(h.draws[kind],drawCallbacks[kind],target,providers);
     static const auto blits=blitCallbacks(std::make_index_sequence<32>{}),copies=copyCallbacks(std::make_index_sequence<32>{});
@@ -929,14 +982,14 @@ bool installDrawHooks(unsigned provider,void *user,bool *complete){
         if(target&&!attached&&complete)*complete=false;
         any=attached||any;
     }
-    // Only full-image uploads can be resampled safely. Subimages and copies
-    // require destination pixels and stay on the original path.
-    // Upload interception is an optional capability alongside the presentation
-    // hooks: games/dispatch tables without glTexImage2D must retain their existing
-    // draw and routing behavior, while eligible uploads are transformed whenever
-    // that procedure can be attached.
+    // Match ENIGMA's two client-memory upload entry points. Subimage regions are
+    // transformed only when they begin at (0,0), exactly as in its source; PBOs,
+    // custom unpack layouts and unsupported formats remain native pass-throughs.
+    // Missing optional upload procedures never disable presentation/draw hooks.
     const auto upload=resolve("glTexImage2D",user);
     if(upload)installGlProcedure(provider,"glTexImage2D",upload);
+    const auto subUpload=resolve("glTexSubImage2D",user);
+    if(subUpload)installGlProcedure(provider,"glTexSubImage2D",subUpload);
     return any;
 }
 void discoverCurrentEgl(unsigned provider,void *display,void *draw,void *read,void *context)noexcept{

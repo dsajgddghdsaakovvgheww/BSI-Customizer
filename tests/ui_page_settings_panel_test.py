@@ -105,6 +105,7 @@ QtObject {
     property var removalNames: ["Remove title details", "Sidebar Rotate"]
     property bool cleanupNeedsUpdate: true
     property bool cleanupApplied: true
+    property bool phoneProfilesApplied: false
     property var hidden: []
     property var packIcons: ({})
     property var selectedAsset: ({})
@@ -171,12 +172,19 @@ QtObject {
         recoveryBlocked = false;
         return {ok: true, msg: "Restored from backup."};
     }
-    function layoutTweaks() { return [{id: "clean-player-ui", supported: true,
-        applied: cleanupApplied, needsUpdate: cleanupNeedsUpdate, label: "Clean player UI", detail: ""}]; }
+    function layoutTweaks() { return [
+        {id: "phone-profile-presets", supported: true, applied: phoneProfilesApplied,
+         needsUpdate: false, label: "Extra phones in the stock Phone dropdown",
+         detail: "Adds 35 device choices to the native Phone dropdown.",
+         state: phoneProfilesApplied ? "Extra-phone source is installed." : "Ready to add 35 phone choices."},
+        {id: "clean-player-ui", supported: true,
+         applied: cleanupApplied, needsUpdate: cleanupNeedsUpdate, label: "Clean player UI", detail: ""}
+    ]; }
     function applyLayoutTweak(id, enabled) {
         calls = calls.concat(["applyLayoutTweak:" + id + ":" + enabled]);
-        cleanupApplied = enabled; cleanupNeedsUpdate = false;
-        return {ok: true, msg: "Clean UI updated."};
+        if (id === "phone-profile-presets") phoneProfilesApplied = enabled;
+        else { cleanupApplied = enabled; cleanupNeedsUpdate = false; }
+        return {ok: true, msg: id === "phone-profile-presets" ? "Phone choices updated." : "Clean UI updated."};
     }
     function applyRemovals(names) {
         calls = calls.concat(["applyRemovals:" + names.join(",")]);
@@ -500,6 +508,21 @@ Window {
     click_text("Layout & clean-up")
     assert page.property("currentSection") == 0
     click_text("Refresh UI" if not page.property("inspectionStale") else "Load player UI")
+    phone_card = page.findChild(QObject, "phoneProfilePresetsCard")
+    phone_action = page.findChild(QObject, "phoneProfilePresetsAction")
+    phone_status = page.findChild(QObject, "phoneProfilePresetsStatus")
+    assert phone_card is not None and phone_card.isVisible(), "phone choices must have a dedicated visible card"
+    assert phone_action is not None and phone_action.isEnabled()
+    assert phone_action.property("text") == "Add phone choices"
+    assert "Ready to add 35 phone choices" in phone_status.property("text")
+    click_item(phone_action)
+    assert backend.property("phoneProfilesApplied")
+    assert "applyLayoutTweak:phone-profile-presets:true" in backend.property("calls").toVariant()
+    assert phone_action.property("text") == "Restore choices"
+    click_item(phone_action)
+    assert not backend.property("phoneProfilesApplied")
+    assert "applyLayoutTweak:phone-profile-presets:false" in backend.property("calls").toVariant()
+
     clean_action = page.findChild(QObject, "cleanPlayerUiAction")
     assert clean_action.property("text") == "Update clean-up"
     assert any("Title bar: three-line menu, help" in text for text in texts(window.contentItem()))

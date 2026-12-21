@@ -674,7 +674,7 @@ Rectangle {
                         Layout.fillWidth: true
                         text: qsTr("Potato graphic")
                         checked: !!page.draft.potatoGraphic
-                        Accessible.description: qsTr("Apply ENIGMA-style resampling to eligible opaque RGB/RGBA OpenGL / GLES texture uploads. Save changes to apply.")
+                        Accessible.description: qsTr("Apply ENIGMA-style resampling to eligible opaque RGB/RGBA OpenGL / GLES texture uploads on the owned player game surface. Save changes to apply.")
                         onToggled: page.setValue("potatoGraphic", checked)
                     }
                     Native.UiColumnLayout {
@@ -714,7 +714,7 @@ Rectangle {
                     }
                     Text {
                         Layout.fillWidth: true; wrapMode: Text.Wrap
-                        text: qsTr("ENIGMA-style resampling applies only to eligible opaque RGB/RGBA unsigned-byte full 2D uploads on the selected OpenGL / GLES game drawable. Translucent images, PBOs, custom unpack layouts, subimage uploads, and unsupported formats pass through unchanged. DirectX and Vulkan keep original textures. Separate from resolution and the visual frame shader; no FPS promise.")
+                        text: qsTr("ENIGMA-style resampling applies to eligible opaque RGB/RGBA unsigned-byte 2D uploads on an owned OpenGL / GLES game drawable, including full-image and top-left full-region subimage uploads. Translucent images, PBOs, custom unpack layouts, and unsupported formats pass through unchanged. DirectX and Vulkan keep original textures. Existing resident textures are not rewritten. Separate from resolution and the visual frame shader; no FPS promise.")
                         color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                     }
                     Text {
