@@ -1,12 +1,22 @@
 #include "ShaderBridge.h"
 #include "ShaderPreferences.h"
 #include "Runtime.h"
+#include "PotatoControlProtocol.h"
+#include <cstdio>
+#include <cwchar>
+#include <string>
+#include <QtGlobal>
 #include <QCoreApplication>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QStringList>
 #include <QPlatformSurfaceEvent>
 #include <QPointer>
 #include <QSet>
@@ -14,12 +24,22 @@
 #include <QThread>
 #include <QTimer>
 #include <QWindow>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #ifndef BSI_SHADERS_BUILD_REVISION
 #define BSI_SHADERS_BUILD_REVISION "unversioned"
 #endif
 namespace BsiShaders {
 namespace {
+void updatePlayerPid(QWindow *window);
 // A child Bootstrap completes before its QML Window necessarily does. Do not
 // force QWindow::create()/winId() in that partially constructed Quick window
 // (notably Qt 5). Install API hooks early, and attach HWND ownership when Qt
@@ -31,7 +51,10 @@ public:
         if(object==window&&event->type()==QEvent::PlatformSurface){
             const auto *surface=static_cast<QPlatformSurfaceEvent*>(event);
             if(surface->surfaceEventType()==QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed)Runtime::instance().setWindow(0);
-            else if(window&&window->handle())Runtime::instance().setWindow(std::uintptr_t(window->winId()));
+            else if(window&&window->handle()){
+                Runtime::instance().setWindow(std::uintptr_t(window->winId()));
+                updatePlayerPid(window);
+            }
         }
         return false;
     }
@@ -41,15 +64,96 @@ private:
 struct State {
     ShaderPreferences preferences;
     QString instance,error;
+    // Last status block written to the token file, so the 1s tick only touches
+    // the disk when something actually changed.
+    QString lastToken;
+    bool announcedToken=false;
     QSet<ShaderBridge*> bridges;
     QPointer<SurfaceObserver> surfaceObserver;
+    std::uint32_t playerPid=0;
+    bool potatoControlConnected=false;
     bool attached=false,connected=false;
 };
 State &state(){static auto *s=new State;return *s;}
+void updatePlayerPid(QWindow *window){
+#ifdef _WIN32
+    DWORD pid=GetCurrentProcessId();
+    if(window&&window->handle()){
+        DWORD owner=0;GetWindowThreadProcessId(reinterpret_cast<HWND>(window->winId()),&owner);
+        if(owner)pid=owner;
+    }
+    state().playerPid=std::uint32_t(pid);
+#else
+    Q_UNUSED(window);
+#endif
+}
+bool sendPotatoControl(){
+#ifdef _WIN32
+    auto &s=state();if(!s.attached)return false;
+    const auto settings=s.preferences.texture();
+    PotatoControlPacket packet;packet.enabled=settings.enabled?1u:0u;
+    packet.reviewed=settings.externalOverridesReviewed?1u:0u;
+    packet.strength=settings.strength;
+    wchar_t name[96]{};
+    const unsigned long pid=s.playerPid?static_cast<unsigned long>(s.playerPid):static_cast<unsigned long>(GetCurrentProcessId());
+    if(std::swprintf(name,sizeof(name)/sizeof(name[0]),L"\\.\pipe\BSI-Potato-%lu",pid)<0)return s.potatoControlConnected=false;
+    if(!WaitNamedPipeW(name,0))return s.potatoControlConnected=false;
+    HANDLE pipe=CreateFileW(name,GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,0,nullptr);
+    if(pipe==INVALID_HANDLE_VALUE)return s.potatoControlConnected=false;
+    DWORD written=0,received=0;std::uint32_t acknowledgement=0;
+    const DWORD packetSize=DWORD(sizeof(packet)),ackSize=DWORD(sizeof(acknowledgement));
+    const BOOL sent=WriteFile(pipe,&packet,packetSize,&written,nullptr);
+    const BOOL acknowledged=sent&&written==packetSize
+        &&ReadFile(pipe,&acknowledgement,ackSize,&received,nullptr);
+    CloseHandle(pipe);
+    return s.potatoControlConnected=acknowledged&&received==ackSize&&acknowledgement==1;
+#else
+    return false;
+#endif
+}
 QString fileFor(const QString &instance){
     const auto key=QCryptographicHash::hash((QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath()+QLatin1Char('\n')+instance).toUtf8(),QCryptographicHash::Sha256).toHex();
     return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
         .filePath(QStringLiteral("BSICustomizer/Shaders/")+QString::fromLatin1(key)+QStringLiteral(".json"));
+}
+// The player-facing UI shows a bounded status block that users paste back for
+// support. That paste is manual and easy to lose, so the SAME text is written
+// as one small token file whenever it changes. Only numeric counters and the
+// already-published status strings go in it: no GL handles, no window titles, no
+// game paths and no game content.
+QString tokenFor(const QString &instance){
+    // A test/CI harness can name the exact file it will read; otherwise the
+    // record sits next to the settings it summarizes.
+    const auto override=qEnvironmentVariable("BSI_SHADERS_STATUS_TOKEN");
+    if(!override.isEmpty()&&!instance.isEmpty())return override;
+    return fileFor(instance)+QStringLiteral(".token");
+}
+// The owner-draw status block is large; keep only the lines a zero-binding
+// failure is diagnosed from so a test log stays readable.
+QString tokenDetail(const QString &text){
+    static const char *const wanted[]={"Prepared Potato sampler bindings","Texture inspection",
+        "Requested / configured hint / observed host API","Eligible / prepared calls",
+        "Mip first blockers","Latest resource-linked producer inspection","sampler2D slots",
+        "Base-only-filter samplers qualified","Blended / no-qualified-sampler"};
+    QStringList kept;
+    const auto lines=text.split(QLatin1Char('\n'));
+    for(const auto &line:lines){
+        for(const auto *needle:wanted){
+            if(line.contains(QLatin1String(needle))){kept+=line.trimmed();break;}
+        }
+    }
+    return kept.join(QLatin1Char('\n'));
+}
+int potatoValue(const Parameters &settings,const char *key){
+    for(std::size_t i=0;i<controls.size();++i)
+        if(std::string(controls[i].key)==key)return settings.values[i];
+    return 0;
+}
+// True only when a pass that changes the PICTURE has a non-zero weight. Dither and
+// grain alone are nearly subliminal on a flat frame; coarseness and colour crush
+// are what a person actually sees, so those are what "altered" means.
+bool frameAltered(const Parameters &settings){
+    return settings.enabled&&(potatoValue(settings,"coarseness")>0||potatoValue(settings,"colordepth")>0);
 }
 template<std::size_t N> QVariantMap auditCounters(const std::array<const char*,N> &labels,const std::array<std::uint64_t,N> &values){
     QVariantMap result;
@@ -69,7 +173,90 @@ void notify(){for(auto *bridge:state().bridges){emit bridge->settingsChanged();e
 ShaderBridge::ShaderBridge(QObject *parent):QObject(parent){
     state().bridges.insert(this);
     auto *timer=new QTimer(this);timer->setInterval(1000);
-    connect(timer,&QTimer::timeout,this,&ShaderBridge::metricsChanged);timer->start();
+    connect(timer,&QTimer::timeout,this,[this]{
+        sendPotatoControl(); // retry if the user injects the module after opening Settings
+        writeStatusToken();
+        emit metricsChanged();
+    });
+    timer->start();
+}
+// Best effort and side-effect free for the game: a failure to write (read-only
+// profile, locked directory, disk full) is ignored. Nothing is uploaded and no
+// extra GL query is issued; this only re-serializes status the UI already has.
+void ShaderBridge::writeStatusToken(){
+    auto &s=state();
+    const QString block=diagnostics();
+    // The status TEXT can stay identical while the frame counter climbs, and the
+    // token is the evidence that the frame pass is doing something. Include the
+    // live frame facts in the change check, or the file would freeze at the first
+    // written value and never show progress.
+    const auto settings=Runtime::instance().settings();
+    // Every potato value is part of the stamp: moving Coarseness while Grain stays
+    // at 0 would otherwise leave the file showing the old numbers.
+    QString potato;
+    for(std::size_t i=0;i<controls.size();++i)
+        if(std::string(controls[i].key)=="coarseness"||std::string(controls[i].key)=="colordepth"
+           ||std::string(controls[i].key)=="dither"||std::string(controls[i].key)=="grain")
+            potato+=QStringLiteral("|%1").arg(settings.values[i]);
+    const QString stamp=block+QStringLiteral("|%1|%2").arg(Runtime::instance().metrics().processed).arg(potato)
+        +QStringLiteral("|%1").arg(settings.enabled?1:0);
+    if(block.isEmpty()||stamp==s.lastToken)return;
+    const auto savedValues=s.preferences.values();
+    // The user needs one thing from this file: where it is. Print it once per
+    // process so it can be pasted, without an extra GL call or a file scan.
+    if(!s.announcedToken&&!block.isEmpty()){
+        s.announcedToken=true;
+        std::fprintf(stderr,"BSI Potato status file: %s\n",qPrintable(tokenFor(s.instance)));
+        std::fflush(stderr);
+    }
+    // This module is also built against the OLDEST supported SDK (Qt 5.15.2) for
+    // player-side compatibility, so use the two-argument insert() rather than
+    // initializer-list emplace: no newer-Qt assumption may creep into the bridge.
+    QJsonObject token;
+    token.insert(QStringLiteral("schema"),1);
+    // The shader library knows its own build revision, not the app version.
+    token.insert(QStringLiteral("revision"),QString::fromLatin1(BSI_SHADERS_BUILD_REVISION));
+    token.insert(QStringLiteral("potatoGraphic"),QJsonValue::fromVariant(savedValues.value(QStringLiteral("potatoGraphic"))));
+    token.insert(QStringLiteral("potatoStrength"),QJsonValue::fromVariant(savedValues.value(QStringLiteral("potatoStrength"))));
+    token.insert(QStringLiteral("detail"),tokenDetail(block));
+    // In-game evidence for the frame pass, as opposed to texture eligibility.
+    // `processedFrames` only increments when the production pass actually rendered
+    // on the identified game surface, so a climbing count is the difference between
+    // "Smoothness is changing your picture" and "the pass is being bypassed".
+    // The potato passes, by name, so the classifier and the user can tell "the
+    // pass rendered" from "the pass rendered something visible". frameSmoothness
+    // is kept for older readers but now reports Coarseness, the control that
+    // replaced the blurring one.
+    for(std::size_t i=0;i<controls.size();++i){
+        const std::string key=controls[i].key;
+        if(key=="coarseness")token.insert(QStringLiteral("coarseness"),settings.values[i]);
+        else if(key=="colordepth")token.insert(QStringLiteral("colordepth"),settings.values[i]);
+        else if(key=="dither")token.insert(QStringLiteral("dither"),settings.values[i]);
+        else if(key=="grain")token.insert(QStringLiteral("grain"),settings.values[i]);
+    }
+    token.insert(QStringLiteral("frameSmoothness"),potatoValue(settings,"coarseness"));
+    token.insert(QStringLiteral("potatoAltersFrame"),frameAltered(settings));
+    token.insert(QStringLiteral("framePassEnabled"),settings.enabled);
+    token.insert(QStringLiteral("framePassNeutral"),settings.neutral());
+    const auto metricsValue=metrics();
+    token.insert(QStringLiteral("processedFrames"),QJsonValue::fromVariant(metricsValue.value(QStringLiteral("processedFrames"))));
+    token.insert(QStringLiteral("renderer"),QJsonValue::fromVariant(metricsValue.value(QStringLiteral("renderer"))));
+    token.insert(QStringLiteral("active"),QJsonValue::fromVariant(metricsValue.value(QStringLiteral("active"))));
+    token.insert(QStringLiteral("status"),QJsonValue::fromVariant(metricsValue.value(QStringLiteral("status"))));
+    for(auto it=metricsValue.cbegin();it!=metricsValue.cend();++it){
+        const auto name=it.key();
+        if(!(name.startsWith(QStringLiteral("texture"))||name==QStringLiteral("potatoGraphicEnabled")))continue;
+        if(name==QStringLiteral("textureProducerStatus")||name==QStringLiteral("textureStatus")
+           ||name==QStringLiteral("textureLastBypass"))continue;
+        token.insert(name,QJsonValue::fromVariant(it.value()));
+    }
+    const QString path=tokenFor(s.instance);
+    QDir().mkpath(QFileInfo(path).path());
+    QFile file(path);
+    if(!file.open(QIODevice::WriteOnly|QIODevice::Truncate))return;
+    file.write(QJsonDocument(token).toJson(QJsonDocument::Indented));
+    file.close();
+    s.lastToken=stamp;
 }
 ShaderBridge::~ShaderBridge(){state().bridges.remove(this);}
 QVariantMap ShaderBridge::saved()const{return state().preferences.values();}
@@ -110,6 +297,7 @@ QVariantMap ShaderBridge::metrics()const{
         if(i!=static_cast<std::size_t>(GlDeferredCopyExit::Expired))deferredRetiredOther+=m.textureDeferredAudit.exits[i];
     const auto label=[](RendererFamily f){return f==RendererFamily::Vulkan?"Vulkan":f==RendererFamily::DirectX?"DirectX":f==RendererFamily::OpenGL?"OpenGL":"Automatic / unknown";};
     return {{"hooksAttached",m.hooks},{"gameSurfaceObserved",m.observed},{"active",m.active},
+            {"potatoControlConnected",state().potatoControlConnected},
             {"requestedRenderer",m.requested==RendererFamily::Automatic?QStringLiteral("Automatic"):QString::fromLatin1(label(m.requested))},
             {"configuredRenderer",QString::fromLatin1(label(m.configured))},
             {"renderer",QString::fromLatin1(capability(m.renderer).label)},
@@ -225,8 +413,8 @@ QString ShaderBridge::diagnostics()const{
              m.value("textureDepthBypasses").toString(),m.value("textureBlendBypasses").toString(),
              m.value("textureSamplerBypasses").toString(),m.value("textureOtherBypasses").toString(),
              m.value("textureLastBypass").toString())+QLatin1Char('\n')+depthReport+QLatin1Char('\n')+producerReport+QLatin1Char('\n')+captureReport;
-    const auto policyReport=QStringLiteral("Texture sampling policy: %1. Compatibility inspects mipmapped color without a depth-test requirement; opaque mipmapped in-game HUD may also change, as may RGB-packed data maps. Saved Potato strength: %2% (0 = native, 100 = up to 3 mip levels). Strength does not make rejected resources eligible; prepared bindings are not measured game texture changes.")
-        .arg(m.value("texturePolicy").toString(),m.value("potatoStrength").toString());
+    const auto policyReport=QStringLiteral("Graphics degrader: potato.zip's OpenGL draw-time LOD profile. Strength %1% scales the reference 3.0 bias/minimum-LOD values; compatibility-profile disables/hints are applied only for the draw. BSI restores all prior GL state after the draw. Desktop OpenGL only; GLES, DirectX and Vulkan remain untouched. This is separate from the visual frame shader.")
+        .arg(m.value("potatoStrength").toString());
     const auto build=bridgeInfo();
     return QStringLiteral("Native shader module: %1; capture=%2\n")
         .arg(build.value("moduleBuildRevision").toString(),build.value("moduleCaptureVersion").toString())
@@ -250,7 +438,7 @@ void ShaderBridge::attach(QObject *object,const QString &instance,const QString 
     auto &s=state();
     if(!window||instance.trimmed().isEmpty()||instance.size()>128){s.error=QStringLiteral("The native player window/instance could not be identified. Shaders remain disabled.");notify();return;}
     if(s.attached&&s.instance!=instance){s.error=QStringLiteral("A different instance is already attached in this process; shaders remain unchanged.");notify();return;}
-    s.instance=instance;s.error.clear();s.preferences.load(fileFor(instance));
+    s.instance=instance;s.error.clear();updatePlayerPid(window);s.preferences.load(fileFor(instance));
     auto requested=RendererFamily::Automatic;
     if(graphicsRenderer==QLatin1String("gl"))requested=RendererFamily::OpenGL;
     else if(graphicsRenderer==QLatin1String("dx"))requested=RendererFamily::DirectX;
@@ -263,6 +451,7 @@ void ShaderBridge::attach(QObject *object,const QString &instance,const QString 
     s.surfaceObserver=new SurfaceObserver(window);
     Runtime::instance().start(window->handle()?std::uintptr_t(window->winId()):0);
     if(!s.connected){s.connected=true;QObject::connect(QCoreApplication::instance(),&QCoreApplication::aboutToQuit,[] {Runtime::instance().stop();});}
+    sendPotatoControl();
     notify();
 }
 QVariantMap ShaderBridge::apply(const QVariantMap &values,bool keepCurrentDisplay){
@@ -278,7 +467,10 @@ QVariantMap ShaderBridge::applyConfiguration(const QVariantMap &values,bool keep
         return {{"ok",false},{"msg",QStringLiteral("Shader settings must be saved on the player GUI thread.")}};
     if(!s.attached){s.error=QStringLiteral("No native player instance is attached.");notify();return {{"ok",false},{"msg",s.error}};}
     auto response=s.preferences.apply(values,keepCurrentDisplay,reviewKey);
-    if(response.value(QStringLiteral("ok")).toBool()){s.error.clear();Runtime::instance().set(s.preferences.parameters());Runtime::instance().setTexture(s.preferences.texture());}
+    if(response.value(QStringLiteral("ok")).toBool()){
+        s.error.clear();Runtime::instance().set(s.preferences.parameters());Runtime::instance().setTexture(s.preferences.texture());
+        sendPotatoControl();
+    }
     notify();return response;
 }
 } // namespace BsiShaders

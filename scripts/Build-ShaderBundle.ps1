@@ -47,12 +47,42 @@ try {
             "-DBSI_SHADERS_QT_MAJOR=$($entry.Major)" "-DQt$($entry.Major)_DIR=$prefix/lib/cmake/Qt$($entry.Major)" `
             '-DBSI_SHADERS_BUILD_TESTS=ON' '-DBSI_TEST_NATIVE_SETTINGS=ON' '-DBSI_TEST_VULKAN=OFF'
         if ($LASTEXITCODE -ne 0) { throw "Cannot configure Qt $version shader module" }
-        cmake --build $build --config Release --parallel 2
-        if ($LASTEXITCODE -ne 0) { throw "Cannot build Qt $version shader module" }
+        # A compile failure must say WHICH file and line. The Actions log host is not
+        # readable through every API client, and an annotation keeps only the tail of
+        # the output, so the compiler error itself was previously lost behind
+        # "Cannot build Qt X shader module". Republish the error lines the way the
+        # release build already does for the portable EXE.
+        $buildLog = Join-Path $BuildRoot "qt-$version-build.log"
+        cmake --build $build --config Release --parallel 2>&1 | Tee-Object -FilePath $buildLog
+        $buildExit = $LASTEXITCODE
+        if ($buildExit -ne 0) {
+            $errors = Select-String -Path $buildLog -Pattern ': (error|fatal error) [A-Z]+[0-9]+' -Context 0, 1
+            $published = 0
+            foreach ($hit in $errors) {
+                if ($published -ge 25) { break }
+                $text = $hit.Line.Trim()
+                if ($hit.Context.PostContext.Count -gt 0) { $text += ' ' + ($hit.Context.PostContext -join ' ') }
+                $text = $text -replace '%', '%25' -replace "`r", ' ' -replace "`n", ' '
+                if ($text.Length -gt 400) { $text = $text.Substring(0, 400) }
+                Write-Host "::error::$text"
+                $published++
+            }
+            if ($published -eq 0) {
+                # Link errors and generator failures carry no compiler error line.
+                $tail = (Get-Content -Path $buildLog -Tail 40) -join ' '
+                $tail = $tail -replace '%', '%25' -replace "`r", ' ' -replace "`n", ' '
+                if ($tail.Length -gt 1800) { $tail = $tail.Substring($tail.Length - 1800) }
+                Write-Host "::error::the Qt $version shader module failed to build without a compiler error line: $tail"
+            }
+            throw "Cannot build Qt $version shader module"
+        }
         # Only this SDK is first on PATH, not another Qt major. Package checking
         # reads actual imports/exports/fixed versions; no arbitrary DLL is loaded.
         $env:PATH = (Join-Path $prefix 'bin') + ';' + $oldPath
-        ctest --test-dir $build -C Release --output-on-failure --timeout 60
+        # Surface the failing CTest assertion in the check annotation. A bare
+        # ctest run only reaches the Actions log host, which some API clients
+        # cannot read, so a real failure looked like a one-line "tests failed".
+        python (Join-Path $repo 'tests/shaders/run_ci_tests.py') --test-dir $build -C Release --output-on-failure --timeout 60
         if ($LASTEXITCODE -ne 0) { throw "Qt $version shader/package/recovery/DirectX tests failed" }
         $out = Join-Path $OutputDirectory "qt-$version"
         New-Item -ItemType Directory -Path $out | Out-Null

@@ -35,7 +35,7 @@ void Runtime::setWindow(std::uintptr_t window){
     host=window;presentationObject=0;presentationWindow=0;
     state.observed=false;state.active=false;state.deviceReady=false;state.renderer=Renderer::Unknown;
     resetTextureEvidence();
-    if(currentTexture.active())state.textureStatus="The native player surface changed; waiting for eligible mip sampling on its selected game drawable.";
+    if(currentTexture.active())state.textureStatus="The native player surface changed; waiting for the potato.zip desktop OpenGL LOD profile on its selected game drawable.";
     state.status=window?"Waiting for the identified player's game presentation surface.":"The native player surface is not available; no effects are active.";
 }
 void Runtime::stop(){stopPresentationHooks();}
@@ -60,7 +60,7 @@ void Runtime::configureRenderer(RendererFamily configured){
     state.configured=configured;state.requested=RendererFamily::Automatic;presentationObject=0;presentationWindow=0;
     state.renderer=Renderer::Unknown;state.observed=false;state.active=false;state.deviceReady=false;
     resetTextureEvidence();
-    if(currentTexture.active())state.textureStatus="Automatically waiting for eligible mip sampling on the selected game drawable; a graphics setting is not proof of texture reduction.";
+    if(currentTexture.active())state.textureStatus="Automatically waiting for the potato.zip desktop OpenGL LOD profile on the selected game drawable.";
     state.status="Automatically detecting the owned game's actual host presentation API. The emulator graphics setting is only a hint.";
 }
 bool Runtime::accepts(Renderer observed){
@@ -90,8 +90,8 @@ bool Runtime::claimPresentation(Renderer renderer,std::uintptr_t object,std::uin
     presentationObject=object;presentationWindow=window;state.renderer=renderer;
     state.observed=true;state.deviceReady=false;state.active=false;resetTextureEvidence();
     if(currentTexture.active())state.textureStatus=family(renderer)!=RendererFamily::OpenGL
-        ?"Potato graphic is not implemented for the observed DirectX/Vulkan texture-binding path. Original textures are retained; presentation shaders remain independent."
-        :"Owned GL/GLES presentation identified. Waiting for eligible mip-color samplers; a compositor frame alone does not prove texture reduction.";
+        ?"The potato.zip graphics profile is not implemented for the observed DirectX/Vulkan texture path. Original state is retained; presentation shaders remain independent."
+        :"Owned OpenGL presentation identified. Waiting for the potato.zip draw-time LOD profile; GLES is left native.";
     return true;
 }
 bool Runtime::isPresentation(Renderer renderer,std::uintptr_t object,std::uintptr_t window){
@@ -114,13 +114,11 @@ void Runtime::setTexture(const TextureConfiguration &settings){
     if(currentTexture.enabled==settings.enabled&&currentTexture.externalOverridesReviewed==settings.externalOverridesReviewed
        &&currentTexture.drawPolicy==settings.drawPolicy&&currentTexture.strength==settings.strength)return;
     currentTexture=settings;state.texturePolicy=settings.drawPolicy;resetTextureEvidence();
-    state.textureStatus=!settings.enabled?"Potato graphic is off; native texture sampling retained.":
-        !settings.strength?"Potato strength is 0%; native texture sampling retained. No texture reduction is requested.":
+    state.textureStatus=!settings.enabled?"Potato graphics is Off; original texture and sampler state is retained.":
+        !settings.strength?"Potato strength is 0%; original texture and sampler state is retained.":
         state.observed&&family(state.renderer)!=RendererFamily::OpenGL?
-        "Potato graphic is not implemented for the observed DirectX/Vulkan texture-binding path. Original textures are retained; presentation shaders remain independent.":
-        settings.drawPolicy==TextureDrawPolicy::OwnedMipCompatibility?
-        "Potato graphic saved: depth-independent owned-mip compatibility. Waiting for eligible sampled color mips; no game texture change is confirmed yet.":
-        "Potato graphic saved. Waiting for a qualified owned GL/GLES scene draw; no texture reduction is confirmed yet.";
+        "The potato.zip OpenGL LOD profile applies only to the observed desktop OpenGL path; DirectX/Vulkan and GLES remain untouched.":
+        "Potato graphics saved. Waiting for an eligible owned desktop OpenGL draw; its original LOD and compatibility state will be restored after each draw.";
 }
 TextureConfiguration Runtime::texture(){std::lock_guard<std::mutex> lock(mutex);return currentTexture;}
 TextureRoute Runtime::textureRoute(){
@@ -149,6 +147,7 @@ void Runtime::textureTransferAuditReport(const GlTransferAttempt &attempt){
     state.textureTransferAudit.note(attempt);
 }
 void Runtime::textureConsumerReport(unsigned inputs,std::uint64_t revision){
+
     std::lock_guard<std::mutex> lock(mutex);
     if(revision!=textureRevision||!currentTexture.active()||!state.observed||family(state.renderer)!=RendererFamily::OpenGL)return;
     ++state.textureConsumerDraws;state.textureConsumerInputs+=inputs;

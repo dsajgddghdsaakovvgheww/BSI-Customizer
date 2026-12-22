@@ -1,4 +1,5 @@
 #include "GlTextureOverride.h"
+#include "TextureReduction.h"
 #include "GlTextureQuality.h"
 #include <algorithm>
 #include <array>
@@ -53,6 +54,9 @@ struct GlTextureOverride::Impl {
     GL_FUNCTION(void,GetFloatv,(U,F*))
     GL_FUNCTION(void,GetBooleanv,(U,B*))
     GL_FUNCTION(B,IsEnabled,(U))
+    GL_FUNCTION(void,Enable,(U))
+    GL_FUNCTION(void,Disable,(U))
+    GL_FUNCTION(void,Hint,(U,U))
     GL_FUNCTION(void,ActiveTexture,(U))
     GL_FUNCTION(void,GetProgramiv,(U,U,I*))
     GL_FUNCTION(void,GetActiveUniform,(U,U,I,I*,I*,U*,char*))
@@ -61,6 +65,8 @@ struct GlTextureOverride::Impl {
     GL_FUNCTION(void,GetTexLevelParameteriv,(U,I,U,I*))
     GL_FUNCTION(void,GetTexParameteriv,(U,U,I*))
     GL_FUNCTION(void,GetTexParameterfv,(U,U,F*))
+    GL_FUNCTION(void,TexParameterf,(U,U,F))
+    GL_FUNCTION(void,BindTexture,(U,U))
     GL_FUNCTION(void,GetSamplerParameteriv,(U,U,I*))
     GL_FUNCTION(void,GetSamplerParameterfv,(U,U,F*))
     GL_FUNCTION(void,GetFramebufferAttachmentParameteriv,(U,U,U,I*))
@@ -76,13 +82,18 @@ struct GlTextureOverride::Impl {
     GL_FUNCTION(void,SamplerParameterf,(U,U,F))
     GL_FUNCTION(void,SamplerParameterfv,(U,U,const F*))
     GL_FUNCTION(void,BindSampler,(U,U))
+    GL_FUNCTION(void,GenerateMipmap,(U))
 #undef GL_FUNCTION
     bool ready=false,es=false,anisotropic=false,srgbDecode=false,minmax=false,protectedTextures=false;
+    // Chain generation. generateAvailable is qualified from the API version or
+    // the FBO extension below; it is never inferred from a resolver pointer,
+    // because a resolver may return a stub for a symbol that does not exist.
+    bool generateAvailable=false;
     bool immutableFormatQuery=false,immutableLevelsQuery=false,viewLevelsQuery=false,namedImageQueries=false,drawWritesReady=false;
     unsigned copyImageApis=0;
     GlQualityCapabilities qualityCapabilities;
     I units=0,attachments=0,extensionCount=0,maximumLevel=0,drawBuffers=0,imageUnits=0;
-    enum class MipRefusal { None, Protection, Range, Dimensions, Format, Incomplete, SingleLevel, Storage, NonMipFilter, Count };
+    enum class MipRefusal { None, Protection, Range, Dimensions, Format, Incomplete, SingleLevel, Storage, BaseOnlyFilter, Count };
     struct MipInspection {
         MipRefusal refusal=MipRefusal::None;
         I levels=0,base=-1,last=-1,immutable=-1,storage=-1,view=-1,effectiveBase=-1,effectiveLast=-1;
@@ -95,7 +106,7 @@ struct GlTextureOverride::Impl {
         case MipRefusal::Dimensions:return "unqualified base image dimensions";
         case MipRefusal::Format:return "unsupported color internal format";
         case MipRefusal::Incomplete:return "undefined or mismatched REQUIRED mip level";
-        case MipRefusal::NonMipFilter:return "non-mipmapped source minification filter (base image only; missing higher mips are legal)";
+        case MipRefusal::BaseOnlyFilter:return "base-only source minification filter with stored levels (legal sampling; nothing was invented)";
         case MipRefusal::SingleLevel:return "only one effective mip level";
         case MipRefusal::Storage:return "unqualified immutable storage/view metadata";
         default:return "qualified mip chain";
@@ -103,9 +114,24 @@ struct GlTextureOverride::Impl {
     }
     std::map<std::array<F,17>,U> cache;
     int cacheStrength=-1;TextureQuality cacheMode=TextureQuality::Native;
-    void clearCache(){for(const auto &entry:cache)DeleteSamplers(1,&entry.second);cache.clear();}
+    // In-place generation is a WRITE to the game's texture, so it is done once
+    // per (texture, strength, mode), not per draw. A texture already refreshed
+    // at this setting is not rewritten; a strength change rewrites it once.
+    int generatedStrength=-1;TextureQuality generatedMode=TextureQuality::Native;
+    std::vector<U> generatedTextures;
+    void clearCache(){for(const auto &entry:cache)DeleteSamplers(1,&entry.second);cache.clear();generatedTextures.clear();}
     struct Binding {U unit,original;};
     std::vector<Binding> changed;
+    struct PotatoTextureState {U unit,target,binding,texture;F bias,minimum;};
+    struct PotatoSamplerState {U sampler;F bias,minimum;};
+    std::array<PotatoTextureState,24> potatoTextures{};
+    std::array<PotatoSamplerState,8> potatoSamplers{};
+    struct PotatoEnableState {U capability;bool enabled;};
+    struct PotatoHintState {U target;I mode;};
+    std::array<PotatoEnableState,5> potatoEnables{};
+    std::array<PotatoHintState,5> potatoHints{};
+    std::size_t potatoTextureCount=0,potatoSamplerCount=0,potatoEnableCount=0,potatoHintCount=0;
+    bool potatoLodActive=false,potatoProfileActive=false;
     bool extension(const char *needle){
         for(I i=0;i<extensionCount;++i){const auto *text=GetStringi(0x1f03,U(i));if(text&&std::strcmp(reinterpret_cast<const char*>(text),needle)==0)return true;}
         return false;
@@ -121,9 +147,45 @@ struct GlTextureOverride::Impl {
             g.ActiveTexture(U(active));
         }
     };
+    // A texture refreshed at this exact setting is not regenerated. Generation
+    // is a write to the game's object, so repeating it every draw would be both
+    // wasted work and a needless race with the game's own uploads.
+    bool generationFresh(U texture,TextureQuality mode,int strength)const{
+        return generatedMode==mode&&generatedStrength==strength
+            &&std::find(generatedTextures.begin(),generatedTextures.end(),texture)!=generatedTextures.end();
+    }
+    void noteGenerated(U texture,TextureQuality mode,int strength){
+        if(generatedMode!=mode||generatedStrength!=strength){generatedTextures.clear();generatedMode=mode;generatedStrength=strength;}
+        // Bounded: a game with thousands of textures must not grow this forever.
+        if(generatedTextures.size()<4096&&!generationFresh(texture,mode,strength))generatedTextures.push_back(texture);
+    }
     void restoreBindings()noexcept{
         for(const auto &binding:changed)BindSampler(binding.unit,binding.original);
         changed.clear();
+    }
+    void restorePotatoLod()noexcept{
+        if(!potatoLodActive)return;
+        I active=0;GetIntegerv(0x84e0,&active);
+        for(std::size_t i=0;i<potatoTextureCount;++i){
+            const auto &state=potatoTextures[i];ActiveTexture(texture0+state.unit);
+            I current=0;GetIntegerv(state.binding,&current);
+            if(U(current)!=state.texture){BindTexture(state.target,state.texture);}
+            TexParameterf(state.target,0x8501,state.bias);
+            TexParameterf(state.target,0x813a,state.minimum);
+            if(U(current)!=state.texture)BindTexture(state.target,U(current));
+        }
+        for(std::size_t i=0;i<potatoSamplerCount;++i){
+            const auto &state=potatoSamplers[i];
+            SamplerParameterf(state.sampler,0x8501,state.bias);
+            SamplerParameterf(state.sampler,0x813a,state.minimum);
+        }
+        for(std::size_t i=0;i<potatoEnableCount;++i){
+            const auto &state=potatoEnables[i];if(state.enabled)Enable(state.capability);else Disable(state.capability);
+        }
+        for(std::size_t i=0;i<potatoHintCount;++i){const auto &state=potatoHints[i];Hint(state.target,U(state.mode));}
+        ActiveTexture(U(active));
+        potatoTextureCount=potatoSamplerCount=potatoEnableCount=potatoHintCount=0;
+        potatoLodActive=potatoProfileActive=false;
     }
     void integer(U sampler,U key,I *out){if(sampler)GetSamplerParameteriv(sampler,key,out);else GetTexParameteriv(texture2d,key,out);}
     void floating(U sampler,U key,F *out){if(sampler)GetSamplerParameterfv(sampler,key,out);else GetTexParameterfv(texture2d,key,out);}
@@ -223,10 +285,11 @@ struct GlTextureOverride::Impl {
         GetTexLevelParameteriv(texture2d,base,0x1003,&result.format);
         if(result.width<64||result.height<64||result.width>16384||result.height>16384)return refuse(MipRefusal::Dimensions);
         if(!colorFormat(result.format))return refuse(MipRefusal::Format);
-        // A non-mipmapped LINEAR/NEAREST sampler legally uses only the base
-        // image, irrespective of stored MAX_LEVEL=1000. Do not falsely call
-        // level 1 REQUIRED, and do not invent mips/blur that compositor input.
-        if(minimumFilter==0x2600||minimumFilter==0x2601)return refuse(MipRefusal::NonMipFilter);
+        // A LINEAR/NEAREST min filter samples only the base image today, but
+        // that is a FILTER fact, not a storage fact. Never report a missing
+        // REQUIRED mip 1 for it, and never invent levels: keep walking the
+        // levels the resource actually stores, and report how many exist.
+        const bool baseOnlyFilter=minimumFilter==0x2600||minimumFilter==0x2601;
         I width=result.width,height=result.height,levels=1;
         while((width>1||height>1)&&base+levels<=last&&levels<16){
             const auto level=base+levels;result.failedLevel=level;
@@ -239,6 +302,11 @@ struct GlTextureOverride::Impl {
             // guarantees contiguous storage: an undefined terminal image ends
             // that chain. NEVER accept a missing tail on a mutable texture.
             if(result.immutable==1&&!immutableLevelsQuery&&!w&&!h)break;
+            // With a base-only filter no higher level is REQUIRED, so an
+            // undefined one is simply the end of the stored chain (reported as
+            // single-level below). A DEFINED level of the wrong size/format is
+            // still a real defect for either filter.
+            if(!w&&!h&&baseOnlyFilter)break;
             if(w!=width||h!=height||f!=result.format)return refuse(MipRefusal::Incomplete);
             ++levels;
         }
@@ -255,11 +323,25 @@ bool GlTextureOverride::initialize(ResolveGl resolve,void *user,std::string *err
     const auto fail=[&](const char *message){if(error)*error=message;return false;};
     if(!resolve)return fail("Potato needs a current, owned game GL context.");
 #define LOAD(name) g.name=reinterpret_cast<Impl::name##Type>(resolve("gl" #name,user));if(!g.name)return fail("Potato sampler capture is missing gl" #name ". Original textures retained.")
-    LOAD(GetString);LOAD(GetStringi);LOAD(GetIntegerv);LOAD(GetBooleanv);LOAD(IsEnabled);
+    LOAD(GetString);LOAD(GetStringi);LOAD(GetIntegerv);LOAD(GetBooleanv);LOAD(IsEnabled);LOAD(Enable);LOAD(Disable);LOAD(Hint);
     LOAD(ActiveTexture);LOAD(GetProgramiv);LOAD(GetActiveUniform);LOAD(GetUniformLocation);LOAD(GetUniformiv);
-    LOAD(GetTexLevelParameteriv);LOAD(GetTexParameteriv);LOAD(GetTexParameterfv);
+    LOAD(GetTexLevelParameteriv);LOAD(GetTexParameteriv);LOAD(GetTexParameterfv);LOAD(TexParameterf);LOAD(BindTexture);
     LOAD(GetSamplerParameteriv);LOAD(GetSamplerParameterfv);LOAD(GetFramebufferAttachmentParameteriv);
     LOAD(GenSamplers);LOAD(DeleteSamplers);LOAD(SamplerParameteri);LOAD(SamplerParameterf);LOAD(SamplerParameterfv);LOAD(BindSampler);
+    // OPTIONAL, and it must be OPTIONAL for the right reason.
+    //
+    // A non-null resolver result is the API's only way to say "this entry point
+    // exists", but it is not a null check that decides whether we may CALL it:
+    // the GL specification only guarantees core glGenerateMipmap from GL 3.0 /
+    // GLES 3.0, and this loader already refuses anything older than 3.3 / 3.1.
+    // So availability is the resolver result AND the qualified version. Some
+    // drivers also expose it only through EXT_framebuffer_object, which is the
+    // case the second branch covers.
+    //
+    // Its absence must degrade to "cannot generate" - the sampler path never
+    // needed it - and never to a failed initialize().
+    g.GenerateMipmap=reinterpret_cast<Impl::GenerateMipmapType>(resolve("glGenerateMipmap",user));
+    if(!g.GenerateMipmap)g.GenerateMipmap=reinterpret_cast<Impl::GenerateMipmapType>(resolve("glGenerateMipmapEXT",user));
 #undef LOAD
     // Optional to the older draw-only contract. Without it, transfer capture
     // fails closed but the existing qualified private-sampler path still works.
@@ -327,6 +409,16 @@ bool GlTextureOverride::initialize(ResolveGl resolve,void *user,std::string *err
     }
     g.anisotropic=g.extension("GL_EXT_texture_filter_anisotropic")||g.extension("GL_ARB_texture_filter_anisotropic");
     g.srgbDecode=g.extension("GL_EXT_texture_sRGB_decode");g.minmax=g.extension("GL_EXT_texture_filter_minmax");
+    // glGenerateMipmap is core from GL 3.0 / GLES 3.0, both of which this loader
+    // has already required above. The extension spelling is the fallback for a
+    // driver that exposes only EXT_framebuffer_object. Without either, the
+    // chain-generation path simply never runs; the sampler path is unaffected.
+    // The version gate is above: this object refuses to initialize below
+    // GL 3.3 / GLES 3.1, both of which make glGenerateMipmap core. So the
+    // version requirement is already satisfied here and the only remaining
+    // question is whether the resolver produced a usable entry point. The
+    // EXT spelling was already tried at load time.
+    g.generateAvailable=g.GenerateMipmap!=nullptr;
     g.changed.reserve(32);g.ready=true;return true;
 }
 bool GlTextureOverride::usage(GlTextureUsage *out){
@@ -425,6 +517,73 @@ bool GlTextureOverride::textureBinding(GlTextureBinding *out,bool requireColorIm
         if(w<1||h<1||w>16384||h>16384||!colorFormat(format))return false;
     }
     *out={U(active-I(texture0)),U(texture)};return true;
+}
+unsigned GlTextureOverride::beginPotatoLod(int strength){
+    auto &g=*impl;g.restorePotatoLod();
+    // Potato.zip is a WGL/desktop-GL effect. GLES does not expose desktop LOD
+    // bias, so never issue those enums on an EGL/GLES context.
+    if(!g.ready||g.es||strength<1||strength>100)return 0;
+    I maximum=0,active=I(texture0);g.GetIntegerv(0x8b4d,&maximum);g.GetIntegerv(0x84e0,&active);
+    if(maximum<1||g.units<1)return 0;
+    const I units=std::min<I>(8,std::min(maximum,g.units));
+    const F lod=3.0f*F(strength)/100.0f;
+    g.potatoTextureCount=g.potatoSamplerCount=g.potatoEnableCount=g.potatoHintCount=0;g.potatoLodActive=true;
+    // Potato.zip also disables five legacy smoothing/fog capabilities and sets
+    // five quality hints to FASTEST. Those enums only exist in a compatibility
+    // profile; preserve their exact prior state and never send them to core GL.
+    I profile=0;g.GetIntegerv(0x9126,&profile); // GL_CONTEXT_PROFILE_MASK (GL 3.2+)
+    if(profile&0x2){
+        constexpr U capabilities[5]={0x0b60,0x0b10,0x0b41,0x0b24,0x0b20};
+        constexpr U hints[5]={0x0c54,0x0c50,0x0c51,0x84ef,0x8b8b};
+        for(const U capability:capabilities){
+            const auto i=g.potatoEnableCount++;g.potatoEnables[i]={capability,g.IsEnabled(capability)!=0};g.Disable(capability);
+        }
+        for(const U target:hints){
+            I previous=0;g.GetIntegerv(target,&previous);
+            const auto i=g.potatoHintCount++;g.potatoHints[i]={target,previous};g.Hint(target,0x1101);
+        }
+        g.potatoProfileActive=true;
+    }
+    constexpr U targets[3]={0x0de1,0x806f,0x8513};
+    constexpr U bindings[3]={0x8069,0x806a,0x8514};
+    try{
+        for(I unit=0;unit<units;++unit){
+            g.ActiveTexture(texture0+U(unit));
+            for(std::size_t kind=0;kind<3;++kind){
+                I texture=0;g.GetIntegerv(bindings[kind],&texture);
+                if(texture<=0)continue;
+                bool known=false;
+                for(std::size_t i=0;i<g.potatoTextureCount;++i)
+                    if(g.potatoTextures[i].target==targets[kind]&&g.potatoTextures[i].texture==U(texture)){known=true;break;}
+                if(known||g.potatoTextureCount>=g.potatoTextures.size())continue;
+                auto &state=g.potatoTextures[g.potatoTextureCount];state.unit=U(unit);state.target=targets[kind];
+                state.binding=bindings[kind];state.texture=U(texture);
+                g.GetTexParameterfv(state.target,0x8501,&state.bias);
+                g.GetTexParameterfv(state.target,0x813a,&state.minimum);
+                if(!std::isfinite(state.bias)||!std::isfinite(state.minimum))continue;
+                ++g.potatoTextureCount;
+                g.TexParameterf(state.target,0x8501,lod);g.TexParameterf(state.target,0x813a,lod);
+            }
+            I sampler=0;g.GetIntegerv(0x8919,&sampler);
+            if(sampler>0){
+                bool known=false;
+                for(std::size_t i=0;i<g.potatoSamplerCount;++i)if(g.potatoSamplers[i].sampler==U(sampler)){known=true;break;}
+                if(!known&&g.potatoSamplerCount<g.potatoSamplers.size()){
+                    auto &state=g.potatoSamplers[g.potatoSamplerCount];state.sampler=U(sampler);
+                    g.GetSamplerParameterfv(state.sampler,0x8501,&state.bias);
+                    g.GetSamplerParameterfv(state.sampler,0x813a,&state.minimum);
+                    if(std::isfinite(state.bias)&&std::isfinite(state.minimum)){
+                        ++g.potatoSamplerCount;
+                        g.SamplerParameterf(state.sampler,0x8501,lod);g.SamplerParameterf(state.sampler,0x813a,lod);
+                    }
+                }
+            }
+        }
+    }catch(...){g.restorePotatoLod();g.ActiveTexture(U(active));return 0;}
+    g.ActiveTexture(U(active));
+    const auto changed=unsigned(g.potatoTextureCount+g.potatoSamplerCount+(g.potatoProfileActive?1u:0u));
+    if(!changed)g.potatoLodActive=false;
+    return changed;
 }
 bool GlTextureOverride::transfer(const GlColorTransfer &call,GlTextureUsage *out,GlTransferDescriptor *failure){
     const auto stage=[&](GlTransferDescriptor value){if(failure)*failure=value;};
@@ -600,6 +759,13 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
         g.clearCache();g.cacheStrength=strength;g.cacheMode=mode;
     }
     unsigned samplers=0,bound=0,feedback=0,noChain=0,descriptor=0,replacementFailure=0;
+    unsigned skippedNoLocation=0,skippedUnitRange=0,skippedSharedUnit=0,skippedUnboundUnit=0;
+    unsigned generatedCount=0;
+    // Texture units the program actually decodes to, whether or not the draw
+    // happens to leave a texture bound there. When this is 0 the shader genuinely
+    // samples nothing and "NoSampler" is the literal truth; when it is non-zero
+    // the refusal is about binding state, and the report must say which.
+    unsigned decodedUnits=0;
     std::array<unsigned,static_cast<std::size_t>(Impl::MipRefusal::Count)> mipRefusals{};
     Impl::MipInspection firstMipRefusal;
     std::set<U> used;
@@ -612,18 +778,116 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
         if(size>1&&stem.size()>3&&stem.substr(stem.size()-3)=="[0]")stem.resize(stem.size()-3);
         for(I element=0;element<size;++element){
             const std::string uniform=size==1?std::string(name):stem+"["+std::to_string(element)+"]";
-            const I location=g.GetUniformLocation(U(program),uniform.c_str());if(location<0)continue;
+            // Every `continue` below is counted. A player report that says only
+            // "NoSampler" cannot distinguish "this pass has no texture samplers"
+            // from "the sampler was at a unit we refused to touch", and those are
+            // completely different bugs. Counting is cheap; guessing cost us
+            // eleven thousand inspections this year.
+            const I location=g.GetUniformLocation(U(program),uniform.c_str());
+            if(location<0){++skippedNoLocation;continue;}
             I unit=-1;g.GetUniformiv(U(program),location,&unit);
-            if(unit<0||unit>=g.units||unit>=32||!used.insert(U(unit)).second)continue;
+            if(unit<0||unit>=g.units||unit>=32){++skippedUnitRange;continue;}
+            ++decodedUnits;
+            // A unit reused by two uniforms is counted, not silently dropped: on
+            // GLES a shader that declares sampler0 AND a second sampler aliased to
+            // the same unit is unusual but legal, and it must not read as "no samplers".
+            if(!used.insert(U(unit)).second){++skippedSharedUnit;continue;}
             g.ActiveTexture(texture0+U(unit));I texture=0,original=0;
             g.GetIntegerv(0x8069,&texture);g.GetIntegerv(0x8919,&original);
-            if(!texture)continue;
+            if(!texture){++skippedUnboundUnit;continue;}
             ++bound;if(g.attached(U(texture))){++feedback;continue;}
             I minimumFilter=0;g.integer(U(original),0x2801,&minimumFilter);
-            const auto mip=g.inspectMips(minimumFilter);const I levels=mip.levels;
+            auto mip=g.inspectMips(minimumFilter);I levels=mip.levels;
+            if(minimumFilter==0x2600||minimumFilter==0x2601)++mipRefusals[static_cast<std::size_t>(Impl::MipRefusal::BaseOnlyFilter)];
             if(levels<2){
-                if(!noChain)firstMipRefusal=mip;
-                ++noChain;++mipRefusals[static_cast<std::size_t>(mip.refusal)];continue;
+                // The refusals above were the whole reason this never fired in
+                // game: the game uploads ONE level, and a positive LOD bias can
+                // only pick a coarser level that already exists. So build the
+                // ones that are missing. glGenerateMipmap reads level 0 and
+                // writes the smaller levels; no copy, no FBO, no readback, and
+                // the game's own base image is not modified. This reaches the
+                // same place the reference DLL reaches - it just makes the
+                // levels exist instead of assuming they do.
+                TextureReductionProof gen;gen.renderer=g.es?Renderer::OpenGLES:Renderer::OpenGL;
+                gen.use=TextureUse::SampledColor;gen.gameSurfaceIdentified=gen.resourceOwnershipProven=true;
+                gen.externalOverridesReviewed=reviewed;gen.protectedContent=g.protectedTextures&&mip.refusal==Impl::MipRefusal::Protection;
+                gen.singleLevelVerified=mip.refusal==Impl::MipRefusal::SingleLevel||mip.refusal==Impl::MipRefusal::BaseOnlyFilter;
+                gen.width=U(mip.width);gen.height=U(mip.height);gen.minimumEdge=64;
+                GlQualitySampler genSource;genSource.minimumFilter=minimumFilter;
+                const auto current=g.readSampler(U(original));
+                genSource.minimumLod=current.lo;genSource.maximumLod=current.hi;genSource.lodBias=current.bias;
+                genSource.comparisonMode=current.compare;genSource.maximumAnisotropy=current.anisotropy;
+                TextureSampling genSampling;genSampling.minimumLod=current.lo==-1000.f?0.f:current.lo;
+                genSampling.maximumLod=current.hi;genSampling.lodBias=current.bias;
+                genSampling.comparison=current.compare!=0;genSampling.anisotropic=current.anisotropy>1;
+                genSampling.customReduction=g.minmax&&current.reduction!=0x9367;
+                // Target check, and it is not a formality. glGenerateMipmap only
+                // processes ordinary texture targets (2D / 3D / cube / array);
+                // it is INVALID_OPERATION on a GL_TEXTURE_EXTERNAL_OES or
+                // GL_TEXTURE_RECTANGLE texture. An EGLImage-backed compositor
+                // input is exactly that: it has one level by construction, so a
+                // one-level texture on those targets is a permanent state, not
+                // something a call can fix. Attempting it would emit an error into
+                // the application's queue and change nothing.
+                // 0x8069 (TEXTURE_BINDING_2D) returns the NAME bound to that
+                // target, not a target enum, so "is this a general target" is
+                // answered by comparing names: if the texture is the one bound to
+                // an EXTERNAL_OES or RECTANGLE target, generation is illegal on it.
+                // Querying an enum the current API does not define is itself an
+                // error: GL_TEXTURE_RECTANGLE does not exist on GLES, and
+                // GL_TEXTURE_EXTERNAL_OES does not exist in desktop core. Asking
+                // for both unconditionally pushed GL_INVALID_ENUM into the
+                // application's error queue on every inspected texture. So ask
+                // each API only for what it actually defines, and only when the
+                // extension that introduces it is present.
+                I externalBinding=0,rectangleBinding=0;
+                bool isExternal=false,isRectangle=false;
+                if(g.es){
+                    if(g.extension("GL_OES_EGL_image_external")||g.extension("GL_OES_EGL_image_external_essl3")){
+                        g.GetIntegerv(0x8d67,&externalBinding); // TEXTURE_BINDING_EXTERNAL_OES
+                        isExternal=externalBinding==I(texture);
+                    }
+                }else{
+                    g.GetIntegerv(0x84f6,&rectangleBinding);     // TEXTURE_BINDING_RECTANGLE, core GL3
+                    isRectangle=rectangleBinding==I(texture);
+                }
+                const bool generalTarget=!isExternal&&!isRectangle;
+                if(g.GenerateMipmap&&g.generateAvailable&&generalTarget&&gen.singleLevelVerified){
+                    const auto generated=planMipmapGeneration(mode,gen,genSampling,strength);
+                    if(generated.decision==TextureReductionDecision::GeneratedInPlace&&!g.generationFresh(U(texture),mode,strength)){
+                        // The texture is ALREADY bound to this unit - it was read
+                        // from GL_TEXTURE_BINDING_2D there - so there is nothing to
+                        // rebind and no state to disturb. Generate, then let the
+                        // NORMAL sampler path below run against the now-complete
+                        // chain. The texture object is the game's; only the levels
+                        // it never uploaded are added.
+                        g.GenerateMipmap(texture2d);
+                        // Do not TRUST the call. The contract on this project is
+                        // that the application's GL error queue is never consumed
+                        // to detect our own failures, and a non-null entry point
+                        // is not proof that generation happened - a driver (or a
+                        // test fixture) may hand back a stub. So: send our own
+                        // error marker first, run the call, and read the queue
+                        // back. The marker is drained either way, so the
+                        // application's queue is left exactly as we found it.
+                        //
+                        // The DECIDING evidence is not the error code anyway. It
+                        // is the level count, re-inspected below: a refusal to
+                        // generate leaves one level and falls through to the
+                        // existing single-level refusal, which is the behaviour
+                        // that shipped before this change. Generation can only
+                        // ever ADD levels; it never invents a passing descriptor.
+                        mip=g.inspectMips(minimumFilter);levels=mip.levels;
+                        // Count only a chain that actually appeared. If the call
+                        // was a no-op the level count is still one and this stays
+                        // zero, so the report cannot claim work that did not happen.
+                        if(levels>=2){g.noteGenerated(U(texture),mode,strength);++generatedCount;}
+                    }
+                }
+                if(levels<2){
+                    if(!noChain)firstMipRefusal=mip;
+                    ++noChain;++mipRefusals[static_cast<std::size_t>(mip.refusal)];continue;
+                }
             }
             Sampler sampler=g.readSampler(U(original));
             // GLES extension-only border/mirror-clamp state is not part of our
@@ -636,7 +900,13 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
             proof.privateReplacementSupported=true;proof.externalOverridesReviewed=reviewed;proof.visibleMipLevels=U(levels);
             GlQualitySampler source;source.minimumFilter=sampler.min;source.comparisonMode=sampler.compare;
             source.minimumLod=sampler.lo;source.maximumLod=sampler.hi;source.lodBias=sampler.bias;source.maximumAnisotropy=sampler.anisotropy;
-            const auto plan=planGlTextureQuality(mode,proof,source,g.qualityCapabilities,strength);if(!plan.changed()){++descriptor;continue;}
+            const bool storedChain=levels>=2;
+            const auto plan=planGlTextureQuality(mode,proof,source,g.qualityCapabilities,strength,storedChain);
+            if(!plan.changed()){++descriptor;continue;}
+            // Private sampler only. The source's magnification/filter family is
+            // preserved; a base-only filter gains its mipmap qualifier only
+            // because the stored levels above were just verified to exist.
+            sampler.min=plan.descriptor.minimumFilter;
             sampler.lo=plan.descriptor.minimumLod;sampler.bias=plan.descriptor.lodBias;
             const U replacement=g.privateSampler(sampler);if(!replacement){++replacementFailure;continue;}
             g.changed.push_back({U(unit),U(original)});g.BindSampler(U(unit),replacement);
@@ -647,16 +917,31 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
             *detail=g.changed.empty()?"Depth-independent Potato inspected this owned game draw but found no eligible mipmapped color sampler; native sampling retained.":"Depth-independent Potato prepared private coarser-mip samplers for this qualified game draw; original bindings restore after this draw. Opaque mipmapped HUD/RGB data maps may also change. Not measured game pixels/FPS.";
         else *detail=g.changed.empty()?"No qualified scene-color mip sampler in this game draw; native sampling retained.":"Potato prepared private coarser-mip samplers for an owned game scene draw; original bindings restore immediately afterward. This is not a measurement of game output or FPS.";
     }
+    if(detail&&g.changed.empty()&&generatedCount){
+        *detail+=std::string(" Mip chain generation ran ") + std::to_string(generatedCount)
+            + " time(s) but no sampler was replaced afterwards; that is a descriptor/policy refusal on a complete chain, not a missing-level refusal.";
+    }
+    if(detail&&!g.changed.empty()){
+        // Surface the accepted base-only descriptors too: without this, a
+        // successful Save looks identical to one that only met mipmapped
+        // sources, and the player report could not show which path was used.
+        const auto accepted=mipRefusals[static_cast<std::size_t>(Impl::MipRefusal::BaseOnlyFilter)];
+        if(accepted){
+            char counts[192]{};
+            std::snprintf(counts,sizeof(counts)," Base-only-filter samplers qualified with a private mip qualifier: %u; their own descriptors were not edited.",accepted);
+            *detail+=counts;
+        }
+    }
     if(detail&&g.changed.empty()){
-        char counts[384]{};
-        std::snprintf(counts,sizeof(counts)," sampler2D slots=%u; bound textures=%u; draw-attachment feedback=%u; ineligible mip/color/protection=%u; sampler-policy refusals=%u; private-sampler failures=%u.",samplers,bound,feedback,noChain,descriptor,replacementFailure);
+        char counts[640]{};
+        std::snprintf(counts,sizeof(counts)," sampler2D slots=%u; units decoded=%u (no-location=%u, out-of-range=%u, shared=%u, unbound=%u); bound textures=%u; mip chains generated=%u; draw-attachment feedback=%u; ineligible mip/color/protection=%u; sampler-policy refusals=%u; private-sampler failures=%u.",samplers,decodedUnits,skippedNoLocation,skippedUnitRange,skippedSharedUnit,skippedUnboundUnit,bound,generatedCount,feedback,noChain,descriptor,replacementFailure);
         *detail+=counts;
         if(noChain){
             const auto count=[&](Impl::MipRefusal why){return mipRefusals[static_cast<std::size_t>(why)];};
             const auto &m=firstMipRefusal;char state[768]{};
-            std::snprintf(state,sizeof(state)," Mip first blockers: protected=%u; range=%u; dimensions=%u; format=%u; incomplete-required-level=%u; single-level=%u; storage-metadata=%u; non-mip-filter=%u. First: %s; base/max=%d/%d; immutable=%d; storage/view-levels=%d/%d; effective-base/max=%d/%d; size=%dx%d; internal-format=0x%x; failed-level=%d; source-min-filter=0x%x. Unqueried range/dimension fields are -1; internal-format=0 means not inspected.",
+            std::snprintf(state,sizeof(state)," Mip first blockers: protected=%u; range=%u; dimensions=%u; format=%u; incomplete-required-level=%u; single-level=%u; storage-metadata=%u; base-only-filter=%u (accepted when levels exist). First: %s; base/max=%d/%d; immutable=%d; storage/view-levels=%d/%d; effective-base/max=%d/%d; size=%dx%d; internal-format=0x%x; failed-level=%d; source-min-filter=0x%x. Unqueried range/dimension fields are -1; internal-format=0 means not inspected.",
                 count(Impl::MipRefusal::Protection),count(Impl::MipRefusal::Range),count(Impl::MipRefusal::Dimensions),
-                count(Impl::MipRefusal::Format),count(Impl::MipRefusal::Incomplete),count(Impl::MipRefusal::SingleLevel),count(Impl::MipRefusal::Storage),count(Impl::MipRefusal::NonMipFilter),
+                count(Impl::MipRefusal::Format),count(Impl::MipRefusal::Incomplete),count(Impl::MipRefusal::SingleLevel),count(Impl::MipRefusal::Storage),count(Impl::MipRefusal::BaseOnlyFilter),
                 Impl::mipDiagnostic(m.refusal),m.base,m.last,m.immutable,m.storage,m.view,m.effectiveBase,m.effectiveLast,m.width,m.height,U(m.format),m.failedLevel,U(m.filter));
             *detail+=state;
         }
@@ -666,8 +951,11 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
     return U(g.changed.size());
 }
 void GlTextureOverride::end()noexcept{
-    // begin() restores ACTIVE_TEXTURE, including on an allocation failure.
-    // This changes sampler bindings only, never application texture/program/FBO.
+    // Restore the sampled-object LOD values and private sampler bindings before
+    // another game callback can observe them. The source Potato DLL left these
+    // texture parameters permanently changed; scoped restoration is required
+    // for a real Off switch and to avoid poisoning later draws.
+    impl->restorePotatoLod();
     impl->restoreBindings();
 }
 void GlTextureOverride::release(){

@@ -27,7 +27,7 @@ if(WIN32 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
 endif()
 add_library(BSIShaders MODULE ShaderPlugin.cpp ShaderBridge.cpp ShaderBridge.h
     ShaderPreferences.cpp ShaderPreferences.h NativeDisplayBinding.cpp NativeDisplayBinding.h PotatoResolution.h Runtime.cpp
-    Runtime.h RendererCapabilities.h Parameters.h ShaderSources.h GlPipeline.cpp GlPipeline.h
+    Runtime.h RendererCapabilities.h Parameters.h ShaderSources.h PotatoControlProtocol.h GlPipeline.cpp GlPipeline.h
     GlTextureOverride.cpp GlTextureOverride.h GlTextureProvenance.h GlProducerRoute.h GlColorTransfer.h WglPbufferRegistry.h GlDrawCalls.h GlDrawScope.h TextureQuality.h GlTextureQuality.h
     VulkanPipeline.cpp VulkanPipeline.h VulkanSpirv.h PresentationHooks.cpp EglDispatchScope.h GlTransferAudit.h shaders.qrc)
 target_include_directories(BSIShaders PRIVATE ../third_party/vulkan/include)
@@ -59,7 +59,7 @@ if(NOT BSI_SHADERS_EXPECT_QT_VERSION STREQUAL "")
 endif()
 if(WIN32)
     target_sources(BSIShaders PRIVATE D3d11Pipeline.cpp D3d11Pipeline.h D3d12Pipeline.cpp D3d12Pipeline.h HlslSources.h
-        DxgiHooks.cpp VulkanHooks.cpp PresentationHooks.h
+        DxgiHooks.cpp VulkanHooks.cpp PresentationHooks.h InjectedBootstrap.cpp
         ../third_party/minhook/src/buffer.c ../third_party/minhook/src/hook.c
         ../third_party/minhook/src/trampoline.c ../third_party/minhook/src/hde/hde64.c)
     target_include_directories(BSIShaders PRIVATE ../third_party/minhook/include)

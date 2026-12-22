@@ -353,7 +353,7 @@ struct GameCandidate {
 struct GameDraw {
     GlDrawScope scope;
     GameContext *selected=nullptr;
-    GameDraw(unsigned providers,unsigned primitive)noexcept:scope(hooks().renderMutex,presenting){
+    GameDraw(unsigned providers,unsigned /*primitive*/)noexcept:scope(hooks().renderMutex,presenting){
         try {
             auto &h=hooks();auto &runtime=Runtime::instance();
             if(h.stopping.load()||presenting||!runtime.textureHookEntry(TextureHookKind::Draw))return;
@@ -362,7 +362,9 @@ struct GameDraw {
             if(!scope.mayInspect()||!scope.tryLock()){h.pendingCopyInvalidate.fetch_or(providers);return;}
             drainResources();const auto route=runtime.textureRoute();const auto quality=route.configuration;
             h.provenance.synchronize(route.object,route.revision);
-            if(!quality.active()||!route.object||!runtime.eligible(route.window)
+            if(!quality.active()||!quality.externalOverridesReviewed
+               ||quality.drawPolicy!=TextureDrawPolicy::OwnedMipCompatibility
+               ||!route.object||!runtime.eligible(route.window)
                ||h.drainedResourceSerial!=h.resourceSerial.load()){releaseAuditedBypass(scope);return;}
             for(unsigned provider=0;provider<=maximumEglProviders;++provider){
                 if(!(providers&(1u<<provider)))continue;
@@ -377,49 +379,22 @@ struct GameDraw {
                                           TextureDrawReason::NotInspected,TextureDepthFailure::None,scope.nested(),!exact,route.revision);
                     selected=nullptr;releaseAuditedBypass(scope);return;
                 }
-                if(quality.drawPolicy==TextureDrawPolicy::OwnedMipCompatibility&&quality.externalOverridesReviewed){
-                    if(!session.resourceHooks)session.resourceHooks=installResourceHooks(provider,candidate.egl);
-                    const auto serial=h.drainedResourceSerial;GlDrawWrites writes;
-                    // Output invalidation is NOT draw/sample eligibility. A
-                    // blended/line/masked draw may have fully known unrelated
-                    // raster targets; conversely buffer-zero usage is NOT a
-                    // complete MRT write footprint. Unknown outputs still revoke
-                    // the namespace, and ALL writes revoke in-flight captures.
-                    // With no queued destination to match, revoke a possible
-                    // in-flight capture directly instead of querying more GL.
-                    enum class WriteCaptureState {Skipped,Known,AttemptFailed};
-                    const bool writeAttempted=h.provenance.hasPendingCopies();
-                    const bool capturedWrites=writeAttempted&&session.resourceHooks&&session.potato.drawWrites(&writes)
-                        &&qualifyGlDrawWrites(candidate.producerRoute,candidate.pbuffer,writes)&&serial==h.resourceSerial.load();
-                    const auto writeState=!writeAttempted?WriteCaptureState::Skipped
-                        :capturedWrites?WriteCaptureState::Known:WriteCaptureState::AttemptFailed;
-                    if(writeState==WriteCaptureState::Known)h.provenance.invalidateWrites(identity,&writes);
-                    else if(writeState==WriteCaptureState::AttemptFailed)h.provenance.invalidateNamespace(identity);
-                    // Still revoke a possibly in-flight copy token on every draw;
-                    // Skipped is NOT reinterpreted as unknown graph evidence.
-                    h.provenance.discardPendingDrawWrites(identity,writeState==WriteCaptureState::Known?&writes:nullptr,GlDeferredDiscardSite::DrawWrites);
-                    GlTextureUsage usage;
-                    const bool captured=session.resourceHooks&&(primitive==4||primitive==5||primitive==6)&&session.potato.usage(&usage)
-                        &&candidate.qualifyOutput(usage)&&serial==h.resourceSerial.load();
-                    if(!exact&&(!captured||!h.provenance.producer(identity,usage))){selected=nullptr;releaseAuditedBypass(scope);return;}
-                    if(captured){
-                        GlDeferredCopyResolution resolved;
-                        const auto inputs=h.provenance.observe(identity,usage,exact,&resolved);
-                        if(resolved.copies)runtime.textureDeferredCopyReport(resolved.copies,resolved.inputs,route.revision);
-                        if(exact&&usage.defaultFramebuffer)runtime.textureConsumerReport(inputs,route.revision);
-                    }
+                // Match potato.zip's operative code path: for up to eight bound
+                // GL units, raise LOD bias and minimum LOD on 2D/3D/cube textures
+                // and sampler objects. BSI scopes and restores those two values
+                // around the native draw, unlike the reference's permanent edits.
+                const unsigned changed=session.potato.beginPotatoLod(quality.strength);
+                if(changed){
+                    runtime.textureReport(changed,"Potato.zip LOD profile prepared for this draw; texture/sampler LOD bias and minimum LOD are restored immediately afterward.",true,
+                                          TextureDrawReason::Prepared,TextureDepthFailure::None,scope.nested(),!exact,route.revision);
+                    // Keep the inspection lease/guard through the native draw;
+                    // GameDraw's destructor restores GL state afterward.
+                    return;
                 }
-                if(runtime.textureRoute().revision!=route.revision){selected=nullptr;releaseAuditedBypass(scope);return;}
-                TextureDrawReason reason=TextureDrawReason::NotInspected;TextureDepthFailure depth=TextureDepthFailure::None;
-                const auto changed=selected->potato.begin(quality.quality(),quality.externalOverridesReviewed,primitive,&detail,&reason,&depth,quality.drawPolicy,quality.strength);
-                if(!exact)detail="Presentation-linked color-resource producer: "+detail;
-                runtime.textureReport(changed,detail,true,reason,depth,scope.nested(),!exact,route.revision);
-                if(!changed){
-                    // Zero-binding wrappers release their leases BEFORE the
-                    // original, allowing its later real nested draw inspection.
-                    selected=nullptr;releaseAuditedBypass(scope);
-                }
-                return;
+                selected=nullptr;
+                runtime.textureReport(0,"Potato LOD profile is enabled, but this desktop GL draw has no supported bound texture/sampler state; native sampling retained.",true,
+                                      TextureDrawReason::Policy,TextureDepthFailure::None,scope.nested(),!exact,route.revision);
+                releaseAuditedBypass(scope);return;
             }
             releaseAuditedBypass(scope);
         }catch(...){
@@ -713,6 +688,9 @@ template<std::size_t N> bool resourceHook(std::array<DrawHook,N> &slots,const st
 bool installGlProcedure(unsigned provider,const char *name,void *target){
     if(!target||!name)return false;
     auto &h=hooks();const auto providers=1u<<provider;
+    // potato.zip changes sampler/texture LOD state at draw time. It does not
+    // rewrite upload pixels, so texture-image entry points are deliberately not
+    // intercepted by this direct-injection path.
     for(unsigned kind=0;kind<drawKinds;++kind)for(const auto *alias:glDrawNames[kind])
         if(alias&&std::strcmp(name,alias)==0)return resourceHook(h.draws[kind],drawCallbacks[kind],target,providers);
     static const auto blits=blitCallbacks(std::make_index_sequence<32>{}),copies=copyCallbacks(std::make_index_sequence<32>{});

@@ -4,6 +4,7 @@
 #include "GlTextureProvenance.h"
 #include "GlTransferAudit.h"
 #include <memory>
+#include <vector>
 
 namespace BsiShaders {
 // Draw-scoped PRIVATE sampler substitution, not a final-image blur. The caller
@@ -63,6 +64,12 @@ public:
     // then require the SAME binding and a defined unprotected normalized color
     // image after native SUCCESS. No binding, parameter, pixel or error change.
     bool textureBinding(GlTextureBinding *out,bool requireColorImage=false);
+    // Potato.zip's core effect: apply GL_TEXTURE_LOD_BIAS and GL_TEXTURE_MIN_LOD
+    // to the currently bound 2D/3D/cube textures and sampler objects, capped at
+    // eight texture units. Unlike the reference DLL's permanent mutation, this
+    // BSI integration snapshots and restores every changed value around one draw
+    // so Off/strength changes take effect immediately and the game state survives.
+    unsigned beginPotatoLod(int strength);
     // Returns the number of bindings temporarily replaced for this draw.
     // Call end() AFTER the original draw; begin() already restores ACTIVE_TEXTURE
     // and rolls back every binding before propagating an inspection exception.
