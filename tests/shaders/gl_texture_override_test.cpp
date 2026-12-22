@@ -119,10 +119,18 @@ void GL_CALL getInteger(U name,I *out){
         require(g.desktop,"TEXTURE_BINDING_RECTANGLE is a desktop enum; querying it on GLES is an error");
         *out=0;break;
     case 0x8919:*out=I(g.bindings.at(std::size_t(g.active)));break;
-    case 0x0b60:case 0x0b10:case 0x0b41:case 0x0b24:case 0x0b20:
-        for(std::size_t i=0;i<g.potatoCaps.size();++i)if(g.potatoCaps[i]==name){*out=g.potatoEnabled[i];return;}break;
-    case 0x0c54:case 0x0c50:case 0x0c51:case 0x84ef:case 0x8b8b:
-        for(std::size_t i=0;i<g.potatoHintNames.size();++i)if(g.potatoHintNames[i]==name){*out=g.potatoHintValues[i];return;}break;
+    case 0x0b60:case 0x0b10:case 0x0b41:case 0x0b24:case 0x0b20: {
+        for(std::size_t i=0;i<g.potatoCaps.size();++i){
+            if(g.potatoCaps[i]==name){*out=g.potatoEnabled[i];return;}
+        }
+        break;
+    }
+    case 0x0c54:case 0x0c50:case 0x0c51:case 0x84ef:case 0x8b8b: {
+        for(std::size_t i=0;i<g.potatoHintNames.size();++i){
+            if(g.potatoHintNames[i]==name){*out=g.potatoHintValues[i];return;}
+        }
+        break;
+    }
     case 0x8ca6:*out=g.framebuffer;break;case 0x8caa:*out=g.readFramebuffer;break;
     case 0x0c02:*out=g.readBufferNone?0:g.readFramebuffer?0x8ce0:0x0405;break;
     case 0x8825:*out=g.drawBufferNone?0:g.framebuffer?0x8ce0:0x0405;break;
@@ -143,7 +151,8 @@ void GL_CALL getBoolean(U name,B *out){
     require(name==0x0b72,"only public color/depth write masks are inspected");++g.depthWriteQueries;*out=B(g.depthWrite);
 }
 B GL_CALL enabled(U name){
-    if(name==0x0b71)return B(g.depth);if(name==0x0be2)return B(g.blend);
+    if(name==0x0b71)return B(g.depth);
+    if(name==0x0be2)return B(g.blend);
     for(std::size_t i=0;i<g.potatoCaps.size();++i)if(g.potatoCaps[i]==name)return B(g.potatoEnabled[i]);
     return 0;
 }
