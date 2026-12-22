@@ -444,6 +444,36 @@ Window {
         assert evaluate("Engine.metrics.gameSurfaceObserved") is False, "a config hint/loader is not observed game evidence"
         assert native_display.commits == 0 and not native_display.writes, "opening must not change native Display"
         assert not page.property("pEnableSave") and not window.property("bsiShaderDirty"), "a new neutral profile must not start dirty"
+        # The Potato texture toggle exposes one clearly named degradation
+        # strength slider. Moving it is a native unsaved draft, then Save sends
+        # that percentage to the production bridge without touching Display.
+        potato_toggle = item("shaderPotatoGraphic")
+        potato_strength = item("shaderPotatoStrength")
+        assert not potato_strength.isVisible() and not potato_strength.isEnabled()
+        assert item("shaderPotatoStrengthLabel").property("text") == "Graphics degradation strength"
+        click(potato_toggle)
+        assert potato_strength.isVisible() and potato_strength.isEnabled()
+        click(potato_strength, .5)
+        staged_strength = evaluate("draft.potatoStrength")
+        assert 0 < staged_strength < 100, staged_strength
+        assert settings() == initial and page.property("pEnableSave")
+        click(item("shaderSave"))
+        assert settings()["potatoGraphic"] is True
+        assert settings()["potatoStrength"] == staged_strength
+        assert native_display.commits == 0 and not native_display.writes
+        click(potato_strength, .01)
+        assert evaluate("draft.potatoStrength") == 0
+        click(item("shaderSave"))
+        assert settings()["potatoGraphic"] is True and settings()["potatoStrength"] == 0
+        click(potato_strength, .99)
+        assert evaluate("draft.potatoStrength") == 100
+        click(potato_toggle)
+        click(item("shaderSave"))
+        assert settings()["potatoGraphic"] is False and settings()["potatoStrength"] == 100
+        assert native_display.commits == 0 and not native_display.writes
+        # The automatic review flag is durably retained after the toggle cycle;
+        # use this post-round-trip baseline for the rest of the shader UI test.
+        initial = settings()
         save_button = item("shaderSave")
         assert save_button.isVisible() and not save_button.isEnabled()
         assert abs(save_button.property("opacity") - .4) < .001, "clean Save must match the native 40% opacity"

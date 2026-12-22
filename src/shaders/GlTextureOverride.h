@@ -72,7 +72,7 @@ public:
     // vector is temporary input to the original upload call; unsupported layouts,
     // PBOs, protected images and translucent data are passed through unchanged.
     bool resampleUpload(unsigned target,int level,int width,int height,unsigned format,unsigned type,
-                        const void *pixels,int opacity,std::vector<unsigned char> *output);
+                        const void *pixels,int strength,std::vector<unsigned char> *output);
     // Returns the number of bindings temporarily replaced for this draw.
     // Call end() AFTER the original draw; begin() already restores ACTIVE_TEXTURE
     // and rolls back every binding before propagating an inspection exception.

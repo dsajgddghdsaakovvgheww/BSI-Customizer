@@ -139,9 +139,9 @@ def main():
     # of its blocks, because that is the failure the user reported twice.
     assert dict(re.findall(r"next\.(coarseness|colordepth|dither|grain) = (\d+)", source)), \
         "the potato presets must set the four potato passes"
-    for mode in ("Potato graphic", "Low-end preset"):
+    for mode in ("Surface flattening", "Low-end preset"):
         assert mode in source, f"the {mode} preset must exist"
-    assert 'qsTr("Potato graphic"), qsTr("Low-end preset")' in source, \
+    assert 'qsTr("Surface flattening"), qsTr("Low-end preset")' in source, \
         "the combo model must list both presets in the same order as presetValues()"
     assert "index <= 6" in source, "the preset loop must cover the newer presets"
     blocks = re.findall(
@@ -191,23 +191,27 @@ def main():
     assert 'objectName: "shaderPotatoCoarseness"' in source, \
         "the page must expose the frame slider next to the presets"
 
-    # The former frame-shader control is now explicitly named for that separate
-    # effect. Upload resampling has its own switch and an opacity slider.
+    # The former frame-shader control is explicitly named for that separate
+    # effect. Upload resampling has its own switch and degradation-strength slider.
     assert 'text: qsTr("Frame flattening")' in source, \
         "the frame pass must be named for what it does"
-    assert 'text: qsTr("Potato graphic")' in source, \
+    assert 'text: qsTr("Graphics degrader")' in source, \
         "the texture switch keeps its own name"
-    assert 'text: qsTr("Texture effect opacity")' in source, \
-        "the upload opacity row must not be confused with frame flattening"
-    assert 'Accessible.name: qsTr("Texture effect opacity")' in source, \
-        "the upload opacity slider needs an accessible label"
+    assert 'text: qsTr("Graphics degradation strength")' in source, \
+        "the upload-strength row must not be confused with frame flattening"
+    assert 'Accessible.name: qsTr("Graphics degradation strength")' in source, \
+        "the degradation-strength slider needs an accessible label"
+    assert 'qsTr("Potato graphic")' not in source and 'qsTr("Potato strength")' not in source, \
+        "the visible feature name must be graphics degrader; keep frame flattening distinct"
+    assert 'qsTr("Surface flattening")' in source and 'text: qsTr("Graphics degrader")' in source, \
+        "the frame preset and upload-time degrader must remain clearly separate"
     assert 'objectName: "shaderPotatoStrengthRow"' in source and \
         'visible: !!page.draft.potatoGraphic' in source, \
-        "the upload opacity row must hide while Potato graphic is off"
+        "the upload-strength row must hide while Potato graphic is off"
     assert 'onMoved: page.setValue("potatoStrength", Math.round(value))' in source, \
-        "the opacity slider must write the upload blend value"
+        "the strength slider must write the upload blend value"
     assert "value: page.textureStrength(page.draft)" in source, \
-        "the opacity slider must read the upload blend value"
+        "the strength slider must read the upload blend value"
     # The dedicated row uses the SAME naming scheme as the generic rows, so the page
     # has one convention and the Qt UI test can inspect it the same way. It also needs
     # its own Reset, which the generic rows get from the Repeater.

@@ -1,4 +1,4 @@
-# Potato graphic strength: actual sampling, not a weaker-success indicator
+# Graphics degrader strength: actual processing, not a weaker-success indicator
 
 ## Current requirement and installed status
 
@@ -31,11 +31,11 @@ cannot make a rejected resource eligible.
 ## Control and saved behavior
 
 - **Potato strength** uses the player's stock `UiSlider`, from **0 to 100%** in
-  integer steps, beneath the independent Potato graphic switch. Its native
+  integer steps, beneath the independent graphics degrader switch. Its native
   pointer/keyboard/theme behavior is retained; it is not a hand-painted control.
-- **0% = native sampling**, **50% = former Light**, **100% = former Strong**.
-  The previous On behavior is retained at 100%; this is not a newly increased
-  maximum or an additional presentation filter.
+- **0% leaves uploads untouched**, **50% blends half of the degraded result**,
+  and **100% applies the full level-4 ENIGMA-style resample**. Intermediate
+  values control the visual amount of degradation, not a promised FPS gain.
 - Changes remain a **draft until native Save changes**. Native No/Discard
   restores the saved percentage. Visual presets, Enhance and Reset visuals
   preserve it. The visual-effects checkbox and optional native Display size
@@ -47,33 +47,29 @@ cannot make a rejected resource eligible.
   turn Potato on by itself), and the runtime still checks every sampler before
   replacing it. The preference schema keeps requiring the flag, so an old
   `bsi.shaders.v3` file with Potato on and no review still loads as native.
-- The UI and copied status distinguish saved strength, zero/native, no eligible
-  override and prepared bindings. **Prepared bindings are still not a
-  measurement of changed game texture pixels, memory savings or FPS.**
+- The UI calls the control **Graphics degradation strength** and the copied
+  status distinguishes saved strength, zero/native pass-through and eligible
+  upload counts. A resampled upload count is not a measurement of changed
+  in-game pixels, memory savings or FPS.
 
 ## Render-thread implementation
 
-The saved integer reaches `TextureConfiguration`, its mutex-consistent route
-snapshot, the real Windows draw hook and `GlTextureOverride::begin()`. For a
-qualified texture, requested minimum LOD is `3 * strength / 100`, bounded by
-actual exposed storage/view levels and the source sampler's maximum LOD.
-Desktop OpenGL also uses the existing queried/bounded private additive bias;
-GLES retains legal minimum-LOD-only behavior. The DirectX and Vulkan descriptor
-planners accept the same percentage (`planD3dTextureQuality`,
-`planVulkanTextureQuality`) instead of silently planning the 100% maximum; their
-in-process texture-binding paths are still absent, so this changes the plan, not
-the current routing. The source descriptors/bindings
-restore exactly after the original draw. A higher percentage can have the same
-result on a short mip chain, a mip-quantizing filter or an already minified GLES
-sample; percent is not percent allocation/FPS reduction.
+The saved integer reaches `TextureConfiguration` and the mutex-consistent
+upload route. For eligible OpenGL/GLES 2D client-memory uploads, BSI box-averages
+the incoming RGB/RGBA pixels to a fixed level-4 (1/16 linear-dimension) image,
+then bilinearly restores the original upload size. The saved strength is the
+blend amount between the untouched pixels and this resampled result: 0% bypasses
+processing, 50% mixes equally, and 100% uses the full degraded result. No source
+texture, sampler or existing resident image is edited.
 
-Zero is an early native bypass, including dependency observations. A strength
-change revokes old producer detail, provenance and counters through the existing
-revision mechanism. Old in-flight results cannot be credited to the new strength.
-Obsolete private sampler variants are released only in their current owning
-context, after borrowed bindings restore, so repeated saves do not fill the
-bounded 128-entry cache with the slider's history. Resource/protection/route,
-blend, format, descriptor and source-override checks are unchanged.
+This is deliberately not the supplied `version.dll` proxy: it does not replace
+Windows version APIs, install a system-wide DLL, or add the archive's global GL
+state toggles. Only owned game drawables and supported uploads qualify;
+translucent RGBA, PBOs, custom unpack layouts, protected content, unsupported
+formats, DirectX and Vulkan pass through unchanged. The independent visual frame
+shader and optional render-resolution setting are not controlled by this slider.
+Unsupported resources stay native regardless of strength; the percentage is not
+an FPS or memory-reduction promise.
 
 ## Preferences and migration
 

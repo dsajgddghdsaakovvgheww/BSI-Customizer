@@ -359,7 +359,7 @@ QString ShaderBridge::diagnostics()const{
              m.value("textureDepthBypasses").toString(),m.value("textureBlendBypasses").toString(),
              m.value("textureSamplerBypasses").toString(),m.value("textureOtherBypasses").toString(),
              m.value("textureLastBypass").toString())+QLatin1Char('\n')+depthReport+QLatin1Char('\n')+producerReport+QLatin1Char('\n')+captureReport;
-    const auto policyReport=QStringLiteral("Potato texture mode: ENIGMA-style box-average downsample and bilinear restore at upload time, blended by saved opacity (%1%). Process-wide GL upload-hook entries: %2; resampled uploads forwarded on owned game drawables: %3. Both full-image and top-left full-region subimage uploads are eligible on an owned OpenGL/GLES game drawable. Unsupported layouts, translucent images, PBOs, and DirectX/Vulkan paths remain unchanged; existing resident textures are not rewritten. This is separate from the visual frame shader.")
+    const auto policyReport=QStringLiteral("Graphics degrader: ENIGMA-style box-average downsample and bilinear restore at upload time, blended at the saved strength (%1%). Process-wide GL upload-hook entries: %2; resampled uploads forwarded on owned game drawables: %3. Both full-image and top-left full-region subimage uploads are eligible on an owned OpenGL/GLES game drawable. Unsupported layouts, translucent images, PBOs, and DirectX/Vulkan paths remain unchanged; existing resident textures are not rewritten. This is separate from the visual frame shader.")
         .arg(m.value("potatoStrength").toString(),m.value("textureUploadCalls").toString(),m.value("textureUploadsResampled").toString());
     const auto build=bridgeInfo();
     return QStringLiteral("Native shader module: %1; capture=%2\n")

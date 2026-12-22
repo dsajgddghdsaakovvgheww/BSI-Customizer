@@ -225,13 +225,6 @@ Rectangle {
     function setValue(key, value) {
         var next = Object.assign({}, draft); next[key] = value; draft = next
     }
-    // The enabled upload mode needs a nonzero blend; zero is explicit pass-through.
-    readonly property int potatoMinimumActiveStrength: 1
-    function effectiveTextureStrength(configuration) {
-        var value = textureStrength(configuration)
-        if (!configuration || !configuration.potatoGraphic) return value
-        return Math.max(value, potatoMinimumActiveStrength)
-    }
     function presetValues(index) {
         // Visual presets/Reset must not silently change the native render size.
         var next = {enabled: index > 0, potatoMode: Number(draft.potatoMode || 0),
@@ -249,7 +242,7 @@ Rectangle {
             next.saturation = 16; next.contrast = 10; next.hdr = 12
             next.sharpen = 24; next.fxaa = 20; next.bloom = 6
         } else if (index === 5) {
-            // "Potato graphic": FLATTEN SURFACES, KEEP EDGES.
+            // "Surface flattening": FLATTEN SURFACES, KEEP EDGES.
             // Coarseness is texture-flattening strength (a bilateral pass), not a block
             // size. Three earlier versions of this preset encoded a mosaic and each was
             // rejected, most recently as "JUST MADE THE WHOLE SCREEN PIXELATED". A
@@ -307,7 +300,7 @@ Rectangle {
         if (v < 25) return qsTr("Very light: fine grain on walls and ground softens; edges and the HUD stay sharp.")
         if (v < 50) return qsTr("Light: textured surfaces start to read as flat colour.")
         if (v < 70) return qsTr("Clear: surfaces are flat, painted details and wear are gone.")
-        if (v < 90) return qsTr("Strong: the low-end look — flat surfaces, hard edges, no texture. This is what the Potato graphic preset uses.")
+        if (v < 90) return qsTr("Strong: the low-end look — flat surfaces, hard edges, no texture. This is what the surface-flattening preset uses.")
         return qsTr("Maximum: as flat as this pass can make it. Edges stay sharp; nothing breaks into blocks.")
     }
     // A newer shader Save also invalidates the review stamp, without rebuilding
@@ -357,15 +350,15 @@ Rectangle {
         return true
     }
     function potatoStatus() {
-        var current = (Engine.saved.potatoGraphic ? qsTr("On") : qsTr("Off"))
-            + qsTr(" · %1% opacity").arg(textureStrength(Engine.saved))
+        var current = (Engine.saved.potatoGraphic ? qsTr("Graphics degrader On") : qsTr("Graphics degrader Off"))
+            + qsTr(" · %1% strength").arg(textureStrength(Engine.saved))
         if (textureDraftChanged)
-            return (draft.potatoGraphic ? qsTr("Not saved — Save changes to apply Potato upload resampling and its opacity.")
-                : qsTr("Not saved — Save changes to disable Potato graphic."))
+            return (draft.potatoGraphic ? qsTr("Not saved — Save changes to apply the graphics degrader and its strength.")
+                : qsTr("Not saved — Save changes to turn off the graphics degrader."))
                 + " " + qsTr("Current saved setting: %1.").arg(current)
         if (Engine.saved.potatoGraphic && textureStrength(Engine.saved) === 0)
-            return qsTr("Saved setting: On · 0% opacity. Original uploads pass through unchanged.")
-        return qsTr("Saved setting: %1 · %2% opacity. ").arg(Engine.saved.potatoGraphic ? qsTr("On") : qsTr("Off")).arg(textureStrength(Engine.saved))
+            return qsTr("Graphics degrader On · 0% strength. Original uploads pass through unchanged.")
+        return qsTr("Graphics degrader %1 · %2% strength. ").arg(Engine.saved.potatoGraphic ? qsTr("On") : qsTr("Off")).arg(textureStrength(Engine.saved))
             + (Engine.metrics.textureStatus || qsTr("Waiting for an eligible opaque RGB/RGBA OpenGL / GLES texture upload."))
     }
     function closeRestartPrompt() {
@@ -435,10 +428,6 @@ Rectangle {
         // configuration the native schema would refuse. This mirrors the user's
         // Potato switch; it never switches Potato on by itself.
         visitPotatoOverrides(true)
-        // Guarantee: an enabled Potato graphic is never saved at 0% strength, which
-        // is the configuration that provably changed nothing.
-        if (draft.potatoGraphic && textureStrength(draft) < potatoMinimumActiveStrength)
-            setValue("potatoStrength", potatoMinimumActiveStrength)
         if (resolutionDraftChanged && !keepCurrentDisplay) {
             if (!resolutionPreview.ok || Engine.display.nativeUnsaved) {
                 saveFailed = true
@@ -573,7 +562,7 @@ Rectangle {
                             // selector yields to wide fallback/translated text.
                             Layout.fillWidth: true; Layout.minimumWidth: 80
                             Layout.preferredWidth: 200; Layout.maximumWidth: 200
-                            model: [qsTr("Neutral"), qsTr("Clear"), qsTr("Vivid"), qsTr("Warm cinema"), qsTr("Enhanced"), qsTr("Potato graphic"), qsTr("Low-end preset"), qsTr("Custom")]
+                            model: [qsTr("Neutral"), qsTr("Clear"), qsTr("Vivid"), qsTr("Warm cinema"), qsTr("Enhanced"), qsTr("Surface flattening"), qsTr("Low-end preset"), qsTr("Custom")]
                             currentIndex: page.presetIndex
                             onActivated: page.preset(currentIndex)
                         }
@@ -631,7 +620,7 @@ Rectangle {
                                 Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
                                 text: qsTr("Reset")
                                 enabled: Number(page.draft.coarseness || 0) !== 0
-                                Accessible.name: qsTr("Reset Potato strength")
+                                Accessible.name: qsTr("Reset frame flattening strength")
                                 onClicked: {
                                     viewport.forceActiveFocus(Qt.OtherFocusReason)
                                     page.setValue("coarseness", 0)
@@ -646,7 +635,7 @@ Rectangle {
                             from: 0; to: 100; stepSize: 1
                             value: page.draft.coarseness || 0
                             enabled: !!page.draft.enabled
-                            Accessible.name: qsTr("Potato strength")
+                            Accessible.name: qsTr("Frame flattening strength")
                             Accessible.description: qsTr("How strongly surfaces are flattened into flat colour. Edges and the interface stay sharp. A preset only sets a starting point: moving this switches Preset to Custom. 0 is untouched. Save changes to apply.")
                             onMoved: page.setValue("coarseness", Math.round(value))
                         }
@@ -661,32 +650,33 @@ Rectangle {
                         }
                         Text {
                             Layout.fillWidth: true; wrapMode: Text.Wrap
-                            text: qsTr("Flattens surfaces into flat colour and keeps edges sharp — the screen is never pixelated. 0 untouched · 25 light · 50 clear · 80 the Potato graphic preset · 100 strongest. Save changes to apply.")
+                            text: qsTr("Flattens surfaces into flat colour and keeps edges sharp — the screen is never pixelated. 0 untouched · 25 light · 50 clear · 80 the surface-flattening preset · 100 strongest. Save changes to apply.")
                             color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                         }
                     }
                     Rectangle { Layout.fillWidth: true; height: 1; color: page.bsiTheme.colors.seperator }
-                    // Texture-upload Potato is separate from the frame shader:
-                    // one enable switch and one opacity blend control.
+                    // Native texture-upload degrader: one toggle and one
+                    // strength slider. The separate frame shader above stays independent.
                     Native.UiCheckBox {
                         objectName: "shaderPotatoGraphic"
                         pSize: page.bsiTheme.checkBoxes.sizes.medium
                         Layout.fillWidth: true
-                        text: qsTr("Potato graphic")
+                        text: qsTr("Graphics degrader")
                         checked: !!page.draft.potatoGraphic
-                        Accessible.description: qsTr("Apply ENIGMA-style resampling to eligible opaque RGB/RGBA OpenGL / GLES texture uploads on the owned player game surface. Save changes to apply.")
+                        Accessible.description: qsTr("Degrade eligible opaque RGB/RGBA OpenGL / GLES game textures using ENIGMA-style downsample-and-restore resampling. The strength slider controls the amount; zero passes original uploads through. Save changes to apply.")
                         onToggled: page.setValue("potatoGraphic", checked)
                     }
                     Native.UiColumnLayout {
                         objectName: "shaderPotatoStrengthRow"
-                        // Hide the opacity slider while texture upload resampling is off.
+                        // Hide the strength slider while texture degradation is off.
                         visible: !!page.draft.potatoGraphic
                         Layout.fillWidth: true; spacing: 4
                         Native.UiRowLayout {
                             Layout.fillWidth: true; spacing: 12
                             Text {
+                                objectName: "shaderPotatoStrengthLabel"
                                 Layout.fillWidth: true; wrapMode: Text.Wrap
-                                text: qsTr("Texture effect opacity"); color: page.bsiTheme.colors.primary10; font: page.bsiTheme.fonts.bodyLarge
+                                text: qsTr("Graphics degradation strength"); color: page.bsiTheme.colors.primary10; font: page.bsiTheme.fonts.bodyLarge
                             }
                             Text {
                                 objectName: "shaderPotatoStrengthValue"
@@ -701,14 +691,14 @@ Rectangle {
                             from: 0; to: 100; stepSize: 1
                             value: page.textureStrength(page.draft)
                             enabled: !!page.draft.potatoGraphic
-                            Accessible.name: qsTr("Texture effect opacity")
-                            Accessible.description: qsTr("Blend the ENIGMA-style resampled upload with the original pixels. Zero percent passes through unchanged; 100 percent applies the full effect. Save changes to apply.")
+                            Accessible.name: qsTr("Graphics degradation strength")
+                            Accessible.description: qsTr("Controls how strongly the graphics degrader mixes its ENIGMA-style resampled pixels into eligible texture uploads. Zero percent passes original pixels through unchanged; 100 percent applies the full degradation effect. Save changes to apply.")
                             onMoved: page.setValue("potatoStrength", Math.round(value))
                         }
                         Text {
                             Layout.fillWidth: true; wrapMode: Text.Wrap
                             visible: !!page.draft.potatoGraphic
-                            text: qsTr("0%: original upload · 50%: half blend · 100%: full resampled effect. Unsupported or translucent uploads pass through unchanged.")
+                            text: qsTr("0%: unchanged · 50%: half-strength degradation · 100%: full resampled effect. Unsupported or translucent uploads pass through unchanged.")
                             color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                         }
                     }
@@ -735,7 +725,7 @@ Rectangle {
                     }
                     Text {
                         Layout.fillWidth: true; wrapMode: Text.Wrap
-                        text: qsTr("Display resolution only, and optional. It changes the game's render dimensions. Texture-upload Potato opacity is separate and does not change the visual frame shader.")
+                        text: qsTr("Display resolution is optional and changes the game's render dimensions. Graphics degrader strength is separate and does not change resolution or the visual frame shader.")
                         color: page.bsiTheme.colors.primary30; font: page.bsiTheme.fonts.bodySmall
                     }
                     Native.UiRowLayout {
@@ -941,9 +931,9 @@ Rectangle {
                     : page.resolutionDraftChanged && !page.keepCurrentDisplay && page.resolutionPreview.ok && page.resolutionPreview.displayChanged
                         ? qsTr("Save changes to review the restart prompt")
                         : !page.pEnableSave && Engine.saved.potatoGraphic && page.textureStrength(Engine.saved) === 0
-                            ? qsTr("Potato opacity 0%; original uploads pass through")
+                            ? qsTr("Graphics degrader at 0%; original uploads pass through")
                             : !page.pEnableSave && Engine.saved.potatoGraphic && !Number(Engine.metrics.textureDraws || 0)
-                                ? qsTr("Potato saved; waiting for eligible texture uploads") : qsTr("Effects apply after saving")
+                                ? qsTr("Graphics degrader saved; waiting for eligible texture uploads") : qsTr("Effects apply after saving")
                 color: page.bsiTheme.colors.primary20; font: page.bsiTheme.fonts.bodySmall
             }
             Native.UiButton {

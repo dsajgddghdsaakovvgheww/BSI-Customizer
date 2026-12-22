@@ -48,7 +48,7 @@ struct Metrics {
     // Retain the actual producer's detail across later compositor inspections.
     // A final presentation-only refusal must not hide the upstream blocker.
     std::string textureProducerStatus;
-    std::string textureStatus="Potato graphic is off; native texture sampling retained.";
+    std::string textureStatus="Graphics degrader is off; native texture sampling retained.";
     std::string status="Waiting for the game's presentation API. Multi-renderer support is not complete.";
 };
 // One mutex-consistent routing/settings snapshot. A draw cannot select a source

@@ -91,7 +91,7 @@ bool Runtime::claimPresentation(Renderer renderer,std::uintptr_t object,std::uin
     presentationObject=object;presentationWindow=window;state.renderer=renderer;
     state.observed=true;state.deviceReady=false;state.active=false;resetTextureEvidence();
     if(currentTexture.active())state.textureStatus=family(renderer)!=RendererFamily::OpenGL
-        ?"Potato graphic is not implemented for the observed DirectX/Vulkan texture-binding path. Original textures are retained; presentation shaders remain independent."
+        ?"Graphics degradation is not implemented for the observed DirectX/Vulkan texture-binding path. Original textures are retained; presentation shaders remain independent."
         :"Owned GL/GLES presentation identified. Waiting for eligible mip-color samplers; a compositor frame alone does not prove texture reduction.";
     return true;
 }
@@ -115,11 +115,11 @@ void Runtime::setTexture(const TextureConfiguration &settings){
     if(currentTexture.enabled==settings.enabled&&currentTexture.externalOverridesReviewed==settings.externalOverridesReviewed
        &&currentTexture.drawPolicy==settings.drawPolicy&&currentTexture.strength==settings.strength)return;
     currentTexture=settings;state.texturePolicy=settings.drawPolicy;resetTextureEvidence();
-    state.textureStatus=!settings.enabled?"Potato graphic is off; original texture uploads are retained.":
-        !settings.strength?"Potato opacity is 0%; original uploads pass through unchanged.":
+    state.textureStatus=!settings.enabled?"Graphics degrader is off; original texture uploads are retained.":
+        !settings.strength?"Potato strength is 0%; original uploads pass through unchanged.":
         state.observed&&family(state.renderer)!=RendererFamily::OpenGL?
         "Potato upload resampling is supported only on the observed OpenGL/GLES path; DirectX/Vulkan uploads remain untouched. Frame shaders are independent.":
-        "Potato graphic saved. Waiting for an eligible opaque RGB/RGBA OpenGL/GLES texture upload; unsupported uploads remain unchanged.";
+        "Graphics degrader saved. Waiting for an eligible opaque RGB/RGBA OpenGL/GLES texture upload; unsupported uploads remain unchanged.";
 }
 TextureConfiguration Runtime::texture(){std::lock_guard<std::mutex> lock(mutex);return currentTexture;}
 TextureRoute Runtime::textureRoute(){

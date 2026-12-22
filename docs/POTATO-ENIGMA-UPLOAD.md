@@ -1,10 +1,12 @@
 # Potato upload resampling
 
-The Potato texture switch uses the texture-upload path from `ENIGMA.zip`, not a
-full-screen shader effect. On eligible uploads, BSI box-averages the source to a
-level-4 reduced image and bilinearly restores it to the original dimensions.
-The saved `potatoStrength` percentage is used as opacity: zero passes the
-original upload through, and 100 uses the full resampled result.
+The graphics degrader uses an ENIGMA-style texture-upload path, not a
+full-screen shader effect or the archive's `version.dll` proxy. On eligible
+uploads, BSI box-averages the source to a level-4 reduced image and bilinearly
+restores it to the original dimensions. The saved `potatoStrength` slider is the
+degradation amount: 0% passes the original upload through, 50% blends halfway,
+and 100% uses the full resampled result. This remains true with the toggle on;
+zero is a valid native pass-through setting.
 
 The hook is deliberately narrow. It considers only ordinary `glTexImage2D`
 full-image uploads on the selected, owned OpenGL/GLES game drawable, for
@@ -18,7 +20,7 @@ or edited. The existing visual frame shader remains separate.
 
 ## Validation scope
 
-No dedicated test asserts that the Potato graphic changes rendered game pixels;
+No dedicated test asserts that the graphics degrader changes rendered game pixels;
 that behavior is intentionally not being certified in this change. The existing
 native Windows and OpenGL/GLES integration checks are separate project checks,
 not a claim of successful in-player behavior.

@@ -535,11 +535,11 @@ bool GlTextureOverride::textureBinding(GlTextureBinding *out,bool requireColorIm
     *out={U(active-I(texture0)),U(texture)};return true;
 }
 bool GlTextureOverride::resampleUpload(unsigned target,int level,int width,int height,unsigned format,unsigned type,
-                                       const void *pixels,int opacity,std::vector<unsigned char> *output){
+                                       const void *pixels,int strength,std::vector<unsigned char> *output){
     if(!output)return false;
     output->clear();auto &g=*impl;
     if(!g.uploadReady||g.protectedContext||target!=0x0de1||!pixels||type!=0x1401||level<0||level>12
-       ||width<64||height<64||width>2048||height>2048||opacity<1||opacity>100)return false;
+       ||width<64||height<64||width>2048||height>2048||strength<1||strength>100)return false;
     I boundTexture=0;g.GetIntegerv(0x8069,&boundTexture);if(boundTexture<=0)return false;
     if(g.protectedTextures){I protectedImage=1;g.GetTexParameteriv(target,0x8bfa,&protectedImage);if(protectedImage)return false;}
     const int bpp=(format==0x1907||format==0x80e0)?3:(format==0x1908||format==0x80e1)?4:0;
@@ -565,7 +565,7 @@ bool GlTextureOverride::resampleUpload(unsigned target,int level,int width,int h
         for(int y=0;y<height;++y){const auto *row=bytes+std::size_t(y)*std::size_t(rowStride);
             for(int x=0;x<width;++x)if(row[std::size_t(x)*4+3]!=255)return false;}
     }
-    return resampleTextureUpload(static_cast<const std::uint8_t*>(pixels),width,height,bpp,rowStride,opacity,output);
+    return resampleTextureUpload(static_cast<const std::uint8_t*>(pixels),width,height,bpp,rowStride,strength,output);
 }
 bool GlTextureOverride::transfer(const GlColorTransfer &call,GlTextureUsage *out,GlTransferDescriptor *failure){
     const auto stage=[&](GlTransferDescriptor value){if(failure)*failure=value;};

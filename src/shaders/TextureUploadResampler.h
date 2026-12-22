@@ -6,14 +6,14 @@
 #include <vector>
 
 namespace BsiShaders {
-// ENIGMA's texmud_resample_rgba shape: box-average to the selected mip-like
-// scale, then bilinearly restore the upload dimensions. BSI uses fixed level 4
-// (the source's default texlevel is 75, clamped to level 4) and adds one new
-// control: opacity blends the untouched upload with that exact result.
+// ENIGMA-style texmud_resample_rgba: box-average to the fixed level-4
+// mip-like scale, then bilinearly restore the upload dimensions. The saved
+// strength (0-100%) blends the original upload with that degraded result; zero
+// is handled by the caller as an exact pass-through.
 inline bool resampleTextureUpload(const std::uint8_t *source,int width,int height,int bpp,
-                                  int rowStride,int opacity,std::vector<std::uint8_t> *output){
+                                  int rowStride,int strength,std::vector<std::uint8_t> *output){
     if(!source||!output||width<64||height<64||width>2048||height>2048
-       ||(bpp!=3&&bpp!=4)||opacity<1||opacity>100)return false;
+       ||(bpp!=3&&bpp!=4)||strength<1||strength>100)return false;
     constexpr int level=4;
     const int divisor=1<<level;
     int smallWidth=width/divisor,smallHeight=height/divisor;
@@ -43,7 +43,7 @@ inline bool resampleTextureUpload(const std::uint8_t *source,int width,int heigh
                 for(int channel=0;channel<bpp;++channel)pixel[channel]=std::uint8_t(accum[channel]/(count?count:1));
             }
         }
-        const float amount=float(opacity)/100.f;
+        const float amount=float(strength)/100.f;
         for(int y=0;y<height;++y){
             float gy=(float(y)+.5f)*float(smallHeight)/float(height)-.5f;
             if(gy<0.f)gy=0.f;
