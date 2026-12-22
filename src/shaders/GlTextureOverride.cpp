@@ -122,6 +122,7 @@ struct GlTextureOverride::Impl {
     void clearCache(){for(const auto &entry:cache)DeleteSamplers(1,&entry.second);cache.clear();generatedTextures.clear();}
     struct Binding {U unit,original;};
     std::vector<Binding> changed;
+#ifndef BSI_GRAPHICS_DEGRADER_EXTERNAL
     struct PotatoTextureState {U unit,target,binding,texture;F bias,minimum;};
     struct PotatoSamplerState {U sampler;F bias,minimum;};
     std::array<PotatoTextureState,24> potatoTextures{};
@@ -132,6 +133,7 @@ struct GlTextureOverride::Impl {
     std::array<PotatoHintState,5> potatoHints{};
     std::size_t potatoTextureCount=0,potatoSamplerCount=0,potatoEnableCount=0,potatoHintCount=0;
     bool potatoLodActive=false,potatoProfileActive=false;
+#endif
     bool extension(const char *needle){
         for(I i=0;i<extensionCount;++i){const auto *text=GetStringi(0x1f03,U(i));if(text&&std::strcmp(reinterpret_cast<const char*>(text),needle)==0)return true;}
         return false;
@@ -163,6 +165,7 @@ struct GlTextureOverride::Impl {
         for(const auto &binding:changed)BindSampler(binding.unit,binding.original);
         changed.clear();
     }
+#ifndef BSI_GRAPHICS_DEGRADER_EXTERNAL
     void restorePotatoLod()noexcept{
         if(!potatoLodActive)return;
         I active=0;GetIntegerv(0x84e0,&active);
@@ -187,6 +190,7 @@ struct GlTextureOverride::Impl {
         potatoTextureCount=potatoSamplerCount=potatoEnableCount=potatoHintCount=0;
         potatoLodActive=potatoProfileActive=false;
     }
+#endif
     void integer(U sampler,U key,I *out){if(sampler)GetSamplerParameteriv(sampler,key,out);else GetTexParameteriv(texture2d,key,out);}
     void floating(U sampler,U key,F *out){if(sampler)GetSamplerParameterfv(sampler,key,out);else GetTexParameterfv(texture2d,key,out);}
     Sampler readSampler(U sampler){
@@ -518,6 +522,7 @@ bool GlTextureOverride::textureBinding(GlTextureBinding *out,bool requireColorIm
     }
     *out={U(active-I(texture0)),U(texture)};return true;
 }
+#ifndef BSI_GRAPHICS_DEGRADER_EXTERNAL
 unsigned GlTextureOverride::beginPotatoLod(int strength){
     auto &g=*impl;g.restorePotatoLod();
     // Potato.zip is a WGL/desktop-GL effect. GLES does not expose desktop LOD
@@ -585,6 +590,7 @@ unsigned GlTextureOverride::beginPotatoLod(int strength){
     if(!changed)g.potatoLodActive=false;
     return changed;
 }
+#endif
 bool GlTextureOverride::transfer(const GlColorTransfer &call,GlTextureUsage *out,GlTransferDescriptor *failure){
     const auto stage=[&](GlTransferDescriptor value){if(failure)*failure=value;};
     stage(GlTransferDescriptor::NotReady);
@@ -951,11 +957,11 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
     return U(g.changed.size());
 }
 void GlTextureOverride::end()noexcept{
-    // Restore the sampled-object LOD values and private sampler bindings before
-    // another game callback can observe them. The source Potato DLL left these
-    // texture parameters permanently changed; scoped restoration is required
-    // for a real Off switch and to avoid poisoning later draws.
+#ifndef BSI_GRAPHICS_DEGRADER_EXTERNAL
+    // Standalone/degrader build owns the Potato LOD profile; the shader-hook
+    // build delegates that state to GraphicsDegrader.dll.
     impl->restorePotatoLod();
+#endif
     impl->restoreBindings();
 }
 void GlTextureOverride::release(){

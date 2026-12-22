@@ -295,6 +295,20 @@ bool targets(const Contract &contract, const QString &runtime)
     if (built.isNull() || host.isNull() || built.majorVersion() != host.majorVersion()) return false;
     return contract.publicApi ? QVersionNumber::compare(host, built) >= 0 : host == built;
 }
+void describeGraphicsDegrader(Image &degrader)
+{
+    degrader.readExports();
+    const auto descriptor=degrader.nativeExport(QByteArray("GraphicsDegraderDescriptor"),false);
+    const QString contract=QString::fromLatin1(degrader.string(descriptor.rva,160));
+    degrader.raw(descriptor.rva,U(contract.size())+1);
+    need(contract==QLatin1String("BSI_GRAPHICS_DEGRADER_V1;ARCH=x64;ABI=msvc;BUILD=release;END;"),
+         "Unknown GraphicsDegrader ABI/architecture/build contract.");
+    for(const auto *name:{"GraphicsDegraderCreate","GraphicsDegraderBegin","GraphicsDegraderEnd","GraphicsDegraderDestroy"})
+        degrader.nativeExport(QByteArray(name),true);
+    for(const auto &module:degrader.modules)
+        need(!module.startsWith(QLatin1String("qt")),"GraphicsDegrader.dll must not depend on a second Qt runtime/plugin ABI.");
+}
+
 Contract describePlugin(Image &plugin, const Payload &payload)
 {
     need(payload.qmldir.size() <= 1024 && QByteArray(payload.qmldir).replace("\r\n", "\n") == moduleDefinition(),
@@ -350,6 +364,12 @@ QByteArray licenseNotices()
     );
 }
 QString payloadHash(const Payload &payload)
+{
+    return sha256(QByteArray("bsi.shader-payload.v2\nBSIShaders.dll:") + sha256(payload.dll).toLatin1()
+                  + "\nGraphicsDegrader.dll:" + sha256(payload.graphicsDegraderDll).toLatin1()
+                  + "\nqmldir:" + sha256(payload.qmldir).toLatin1() + '\n');
+}
+QString legacyPayloadHash(const Payload &payload)
 {
     return sha256(QByteArray("bsi.shader-payload.v1\nBSIShaders.dll:") + sha256(payload.dll).toLatin1()
                   + "\nqmldir:" + sha256(payload.qmldir).toLatin1() + '\n');
@@ -410,7 +430,10 @@ Result describe(const Payload &payload)
 {
     Result result;
     try {
-        Image plugin(payload.dll, true);
+        need(!payload.graphicsDegraderDll.isEmpty() && payload.graphicsDegraderDll.size() <= 128LL*1024*1024,
+             "GraphicsDegrader.dll is missing or exceeds its size bound.");
+        Image plugin(payload.dll, true),degrader(payload.graphicsDegraderDll,true);
+        describeGraphicsDegrader(degrader);
         const auto contract = describePlugin(plugin, payload);
         result.qtVersion = result.moduleQtVersion = contract.version;
         result.publicQtApi = contract.publicApi;
@@ -442,14 +465,17 @@ Result validate(const QByteArray &player, const Payload &payload, const QMap<QSt
         need(payload.qmldir.size() <= 1024 && QByteArray(payload.qmldir).replace("\r\n", "\n") == moduleDefinition(),
              "The shader qmldir is not the exact owned regular-plugin definition.");
         need(runtime.size() <= moduleLimit, "Too many supplied runtime dependencies.");
-        U total = U(player.size()) + U(payload.dll.size());
+        need(!payload.graphicsDegraderDll.isEmpty() && payload.graphicsDegraderDll.size() <= 128LL*1024*1024,
+             "GraphicsDegrader.dll is missing or exceeds its size bound.");
+        U total = U(player.size()) + U(payload.dll.size()) + U(payload.graphicsDegraderDll.size());
         for (auto i = runtime.cbegin(); i != runtime.cend(); ++i) {
             need(basename(i.key()) && !systemModule(i.key()) && i.key() != QLatin1String("bsishaders.dll"),
                  "Runtime keys must be lowercase DLL basenames, never package/system replacements.");
             total += U(i.value().size());
         }
         need(total <= totalLimit, "Shader validation input exceeds 512 MiB.");
-        Image host(player, false), plugin(payload.dll, true);
+        Image host(player, false), plugin(payload.dll, true), degrader(payload.graphicsDegraderDll,true);
+        describeGraphicsDegrader(degrader);
         const auto contract = describePlugin(plugin, payload);
         const QString version = contract.version;
         const int major = version.left(1).toInt();
@@ -467,7 +493,7 @@ Result validate(const QByteArray &player, const Payload &payload, const QMap<QSt
                          "Mixed, debug, suffixed or unknown Qt import family.");
             }
         };
-        checkQt(host.modules); checkQt(plugin.modules);
+        checkQt(host.modules); checkQt(plugin.modules); checkQt(degrader.modules);
         need(runtime.contains(core), QStringLiteral("Missing verified player runtime: %1.").arg(core));
         const auto coreVersion = runtimeVersion(runtime.value(core));
         need(coreVersion.ok, coreVersion.error);
@@ -525,7 +551,9 @@ Result validate(const QByteArray &player, const Payload &payload, const QMap<QSt
             visiting.remove(module); checked.insert(module);
         };
         for (const auto &s : plugin.imports) resolve(resolve, s, {});
+        for (const auto &s : degrader.imports) resolve(resolve, s, {});
         for (const auto &module : plugin.modules) closure(closure, module);
+        for (const auto &module : degrader.modules) closure(closure, module);
         // A forwarder may introduce a provider not named by an import table.
         for (;;) {
             const auto keys = providers.keys();

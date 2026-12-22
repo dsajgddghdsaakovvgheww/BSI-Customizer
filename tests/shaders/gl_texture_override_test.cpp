@@ -3,6 +3,7 @@
 // a real protected driver/context, Windows detours or game-resource semantics.
 #include "GlTextureOverride.h"
 #include "GlPipeline.h"
+#include "GraphicsDegraderApi.h"
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -888,6 +889,19 @@ int main(){
         require(!quality.beginPotatoLod(0)&&g.textureBias2d[1]==savedBias,
                 "zero strength is a native no-op");
         quality.release();unchanged();
+    }
+    {
+        g.reset();g.desktop=true;g.textures[0]=1;g.textureBias2d[1]=0.25f;g.textureMin2d[1]=-1.0f;
+        char message[256]{};
+        void *degrader=GraphicsDegraderCreate(resolve,nullptr,0,message,sizeof(message));
+        require(degrader!=nullptr,"separate GraphicsDegrader C ABI creates a desktop GL profile context");
+        const unsigned changed=GraphicsDegraderBegin(degrader,100);
+        require(changed>0&&g.textureBias2d[1]==3.0f&&g.textureMin2d[1]==3.0f,
+                "separate GraphicsDegrader DLL API applies the original 3.0 LOD profile");
+        GraphicsDegraderEnd(degrader);
+        require(g.textureBias2d[1]==0.25f&&g.textureMin2d[1]==-1.0f,
+                "separate DLL API restores native texture state after the draw");
+        GraphicsDegraderDestroy(degrader);
     }
     {
         g.reset();g.desktop=true;g.profileMask=1; // GL core profile

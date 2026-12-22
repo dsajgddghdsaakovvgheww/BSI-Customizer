@@ -131,7 +131,7 @@ runtimes only after full provider/symbol checks; old V2 remains exact-version on
 See [Qt evidence and limits](EMULATOR-QT-COMPATIBILITY.md). Incompatible/unknown
 installations refuse without replacing runtimes.
 
-To include the same experimental payloads in a local native build:
+To include the experimental payloads in a local native build, the bundle builder creates both the matching-Qt `BSIShaders.dll` plugin and its separate `GraphicsDegrader.dll` companion for each baseline; the Customizer embeds their hashes and installs them as one reviewed module tree:
 
 ```powershell
 ./scripts/Build-ShaderBundle.ps1 -Qt5Prefix "C:/Qt/5.15.2/msvc2019_64" `

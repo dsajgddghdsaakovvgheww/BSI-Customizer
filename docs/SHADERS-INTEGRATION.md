@@ -2,8 +2,7 @@
 
 **Status: experimental test implementation, not installed-player or universal
 GPU/renderer certification. Do not merge on automated fixtures alone.** The
-Customizer now exposes the reviewed install/update/remove/recover flow and the
-Single EXE test workflow embeds regular modules with explicit compatibility contracts.
+Customizer now exposes the reviewed install/update/remove/recover flow. Each reviewed package contains the regular `BSIShaders.dll` QML plugin plus a distinct `GraphicsDegrader.dll` companion, both hash-pinned and installed/recovered as one module tree; the companion owns the Potato LOD state API while BSIShaders remains the single hook coordinator. The single-EXE workflow embeds both binaries with explicit compatibility contracts.
 The new [V3 public-API baseline policy and Qt evidence](EMULATOR-QT-COMPATIBILITY.md)
 supersede the earlier V2-only exact-patch selection described in historical test
 entries below; V2 itself remains exact-version only. The user will

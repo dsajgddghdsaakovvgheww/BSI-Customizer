@@ -148,27 +148,33 @@ Tree readTree(const QString &path, const QString &exeName)
     if (!exists(path)) return {};
     need(QFileInfo(path).isDir(), QStringLiteral("Not an owned shader module directory: %1").arg(path));
     const QDir dir(path);
-    const auto names = entries(path, 4);
-    QStringList expected{QStringLiteral("BSIShaders.dll"), QStringLiteral("qmldir"), ownerName, noticesName}; expected.sort();
-    need(names.size() == expected.size() && std::equal(names.cbegin(), names.cend(), expected.cbegin()), QStringLiteral("Unowned/extra/missing module files; nothing will be overwritten: %1").arg(path));
+    const auto names = entries(path, 5);
+    QStringList expected{QStringLiteral("BSIShaders.dll"), QStringLiteral("GraphicsDegrader.dll"), QStringLiteral("qmldir"), ownerName, noticesName}; expected.sort();
+    QStringList legacyExpected{QStringLiteral("BSIShaders.dll"), QStringLiteral("qmldir"), ownerName, noticesName}; legacyExpected.sort();
+    const bool legacy=names==legacyExpected;
+    need(legacy || names==expected, QStringLiteral("Unowned/extra/missing module files; nothing will be overwritten: %1").arg(path));
     Tree tree;
-    for (const auto &name : expected) tree.insert(name, read(dir.filePath(name), name.endsWith(QLatin1String(".dll")) ? fileLimit : name == noticesName ? 32768 : 4096));
+    for (const auto &name : names) tree.insert(name, read(dir.filePath(name), name.endsWith(QLatin1String(".dll")) ? fileLimit : name == noticesName ? 32768 : 4096));
     need(tree.value(noticesName) == ShaderPackage::licenseNotices(), "Owned shader license notices were changed; no files will be overwritten.");
     need(QByteArray(tree.value(QStringLiteral("qmldir"))).replace("\r\n", "\n") == ShaderPackage::moduleDefinition(), "Owned qmldir was changed.");
     const auto owner = object(tree.value(ownerName));
-    const ShaderPackage::Payload p{tree.value(QStringLiteral("BSIShaders.dll")), tree.value(QStringLiteral("qmldir"))};
-    need(owner.size() == 4 && owner.value(QStringLiteral("schema")).toString() == QLatin1String("bsi.shader-module.v2")
+    const ShaderPackage::Payload p{tree.value(QStringLiteral("BSIShaders.dll")), tree.value(QStringLiteral("qmldir")),
+                                   tree.value(QStringLiteral("GraphicsDegrader.dll"))};
+    const auto expectedHash=legacy?ShaderPackage::legacyPayloadHash(p):ShaderPackage::payloadHash(p);
+    const auto expectedSchema=legacy?QLatin1String("bsi.shader-module.v2"):QLatin1String("bsi.shader-module.v3");
+    need(owner.size() == 4 && owner.value(QStringLiteral("schema")).toString() == expectedSchema
              && owner.value(QStringLiteral("exeFile")).toString() == exeName
-             && owner.value(QStringLiteral("packageSha256")).toString() == ShaderPackage::payloadHash(p)
+             && owner.value(QStringLiteral("packageSha256")).toString() == expectedHash
              && QRegularExpression(QStringLiteral("^[56]\\.[0-9]{1,3}\\.[0-9]{1,3}$")).match(owner.value(QStringLiteral("qtVersion")).toString()).hasMatch(),
-         "Shader module ownership/hash does not match this player; no file was changed.");
+         "Shader module ownership/hash does not match this player; no files were changed.");
     return tree;
 }
 Tree owned(const ShaderPackage::Payload &p, const QString &exeName, const QString &version)
 {
-    return {{QStringLiteral("BSIShaders.dll"), p.dll}, {QStringLiteral("qmldir"), p.qmldir},
+    return {{QStringLiteral("BSIShaders.dll"), p.dll}, {QStringLiteral("GraphicsDegrader.dll"), p.graphicsDegraderDll},
+        {QStringLiteral("qmldir"), p.qmldir},
         {noticesName, ShaderPackage::licenseNotices()},
-        {ownerName, json({{QStringLiteral("schema"), QStringLiteral("bsi.shader-module.v2")}, {QStringLiteral("exeFile"), exeName},
+        {ownerName, json({{QStringLiteral("schema"), QStringLiteral("bsi.shader-module.v3")}, {QStringLiteral("exeFile"), exeName},
             {QStringLiteral("packageSha256"), ShaderPackage::payloadHash(p)}, {QStringLiteral("qtVersion"), version}})}};
 }
 void writeTree(const QString &path, const Tree &tree)
@@ -187,7 +193,7 @@ void rename(const QString &from, const QString &to)
     need(!exists(to) && QDir().rename(from, to), QStringLiteral("Cannot safely rename shader module (close the player): %1 -> %2").arg(from, to));
 }
 // Never recurse through a user directory or use removeRecursively(). Deletion
-// only handles a fully verified, exactly four-file owned module tree.
+// only handles a fully verified, exactly five-file owned module tree.
 void eraseTree(const QString &path, const Tree &wanted, const QString &exeName)
 {
     if (!exists(path)) return;
@@ -206,6 +212,8 @@ Runtime runtimeFor(const QString &exe, const ShaderPackage::Payload &p)
     const auto adjacent = entries(dir.absolutePath(), 4096);
     auto deps = ShaderPackage::dependencies(p.dll, true);
     need(deps.ok, deps.error); QStringList pending = deps.modules;
+    deps = ShaderPackage::dependencies(p.graphicsDegraderDll, true);
+    need(deps.ok, deps.error); pending.append(deps.modules);
     qint64 total = 0;
     while (!pending.isEmpty()) {
         const auto name = pending.takeFirst();
@@ -528,8 +536,12 @@ Inspection inspect(const QString &exePath, const ShaderPackage::Payload *payload
         const auto tree = readTree(modulePath(exe), QFileInfo(exe).fileName());
         result.modulePresent = !tree.isEmpty();
         result.stateSha256 = stateHash(image, tree);
-        if (!tree.isEmpty()) result.installedPackageSha256 = ShaderPackage::payloadHash(
-            {tree.value(QStringLiteral("BSIShaders.dll")), tree.value(QStringLiteral("qmldir"))});
+        if (!tree.isEmpty()) {
+            const ShaderPackage::Payload installedPayload{tree.value(QStringLiteral("BSIShaders.dll")),
+                tree.value(QStringLiteral("qmldir")), tree.value(QStringLiteral("GraphicsDegrader.dll"))};
+            result.installedPackageSha256 = tree.contains(QStringLiteral("GraphicsDegrader.dll"))
+                ? ShaderPackage::payloadHash(installedPayload) : ShaderPackage::legacyPayloadHash(installedPayload);
+        }
         const auto removal = ShaderSettingsImage::prepare(image, false); need(removal.ok, removal.error);
         result.qtMajor = removal.qtMajor;
         result.sourcePresent = removal.changed;

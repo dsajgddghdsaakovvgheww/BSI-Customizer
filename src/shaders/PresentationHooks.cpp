@@ -2,6 +2,7 @@
 #ifdef _WIN32
 #include "GlPipeline.h"
 #include "GlTextureOverride.h"
+#include "GraphicsDegraderApi.h"
 #include "GlDrawCalls.h"
 #include "GlDrawScope.h"
 #include "GlProducerRoute.h"
@@ -22,6 +23,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -78,9 +80,47 @@ struct EglProvider {
     std::map<DrawableKey,std::uintptr_t> pbuffers; // observed unprotected pbuffer creation -> unique lifetime
     std::uintptr_t nextPbuffer=1;
 };
+struct GraphicsDegraderModule {
+    HMODULE module=nullptr;
+    BsiGraphicsDegraderApi::CreateFn create=nullptr;
+    BsiGraphicsDegraderApi::BeginFn begin=nullptr;
+    BsiGraphicsDegraderApi::EndFn end=nullptr;
+    BsiGraphicsDegraderApi::DestroyFn destroy=nullptr;
+    bool ready=false;
+};
+const GraphicsDegraderModule &graphicsDegraderModule(){
+    static const GraphicsDegraderModule api=[](){
+        GraphicsDegraderModule result;
+        HMODULE self=nullptr;
+        static int moduleAddressMarker=0;
+        const auto address=reinterpret_cast<LPCWSTR>(&moduleAddressMarker);
+        if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,address,&self))return result;
+        wchar_t path[32768]{};const DWORD length=GetModuleFileNameW(self,path,DWORD(std::size(path)));
+        if(!length||length>=std::size(path))return result;
+        wchar_t *slash=nullptr;for(wchar_t *p=path;*p;++p)if(*p==L'\\'||*p==L'/')slash=p;
+        if(!slash)return result;
+        const wchar_t name[]=L"GraphicsDegrader.dll";
+        if(std::size(path)-std::size_t(slash-path)-1<std::size(name))return result;
+        std::copy(std::begin(name),std::end(name),slash+1);
+        result.module=LoadLibraryExW(path,nullptr,LOAD_WITH_ALTERED_SEARCH_PATH);
+        if(!result.module)return result;
+        const auto descriptor=reinterpret_cast<const char*>(GetProcAddress(result.module,"GraphicsDegraderDescriptor"));
+        result.create=reinterpret_cast<BsiGraphicsDegraderApi::CreateFn>(GetProcAddress(result.module,"GraphicsDegraderCreate"));
+        result.begin=reinterpret_cast<BsiGraphicsDegraderApi::BeginFn>(GetProcAddress(result.module,"GraphicsDegraderBegin"));
+        result.end=reinterpret_cast<BsiGraphicsDegraderApi::EndFn>(GetProcAddress(result.module,"GraphicsDegraderEnd"));
+        result.destroy=reinterpret_cast<BsiGraphicsDegraderApi::DestroyFn>(GetProcAddress(result.module,"GraphicsDegraderDestroy"));
+        result.ready=descriptor&&std::strcmp(descriptor,"BSI_GRAPHICS_DEGRADER_V1;ARCH=x64;ABI=msvc;BUILD=release;END;")==0
+            &&result.create&&result.begin&&result.end&&result.destroy;
+        if(!result.ready){FreeLibrary(result.module);result={};}
+        return result;
+    }();
+    return api;
+}
 struct GameContext {
     GlPipeline pipeline;
     GlTextureOverride potato;
+    void *graphicsDegrader=nullptr;
+    bool graphicsDegraderAttempted=false;
     Renderer renderer=Renderer::Unknown;
     HWND window=nullptr;
     DrawableKey drawable{};
@@ -334,6 +374,16 @@ struct GameCandidate {
             session->drawHooks=session->potato.initialize(resolve,egl,detail,protectionPossible)&&installDrawHooks(provider,egl);
         return session->drawHooks;
     }
+    bool initializeGraphicsDegrader(std::string *detail){
+        if(session->graphicsDegraderAttempted)return session->graphicsDegrader!=nullptr;
+        session->graphicsDegraderAttempted=true;
+        const auto &api=graphicsDegraderModule();
+        if(!api.ready){if(detail)*detail="The separate GraphicsDegrader.dll is missing or failed its ABI check.";return false;}
+        char message[384]{};
+        session->graphicsDegrader=api.create(resolve,egl,protectionPossible?1:0,message,sizeof(message));
+        if(!session->graphicsDegrader&&detail)*detail=message[0]?message:"GraphicsDegrader.dll could not initialize this desktop GL context.";
+        return session->graphicsDegrader!=nullptr;
+    }
     bool qualifyOutput(GlTextureUsage &usage)const{
         return qualifyGlProducerOutput(producerRoute,pbuffer,usage);
     }
@@ -379,11 +429,17 @@ struct GameDraw {
                                           TextureDrawReason::NotInspected,TextureDepthFailure::None,scope.nested(),!exact,route.revision);
                     selected=nullptr;releaseAuditedBypass(scope);return;
                 }
-                // Match potato.zip's operative code path: for up to eight bound
-                // GL units, raise LOD bias and minimum LOD on 2D/3D/cube textures
-                // and sampler objects. BSI scopes and restores those two values
-                // around the native draw, unlike the reference's permanent edits.
-                const unsigned changed=session.potato.beginPotatoLod(quality.strength);
+                if(!candidate.initializeGraphicsDegrader(&detail)){
+                    runtime.textureReport(0,detail.empty()?"GraphicsDegrader.dll could not prepare this context; native sampling retained.":detail,false,
+                                          TextureDrawReason::NotInspected,TextureDepthFailure::None,scope.nested(),!exact,route.revision);
+                    selected=nullptr;releaseAuditedBypass(scope);return;
+                }
+                // The draw-hook coordinator remains in BSIShaders.dll. The
+                // independent GraphicsDegrader.dll owns the Potato GL profile
+                // state and exposes a tiny C ABI; its changes are restored after
+                // this draw so shader passes and native game state stay separate.
+                const auto &degrader=graphicsDegraderModule();
+                const unsigned changed=degrader.begin(session.graphicsDegrader,quality.strength);
                 if(changed){
                     runtime.textureReport(changed,"Potato.zip LOD profile prepared for this draw; texture/sampler LOD bias and minimum LOD are restored immediately afterward.",true,
                                           TextureDrawReason::Prepared,TextureDepthFailure::None,scope.nested(),!exact,route.revision);
@@ -404,12 +460,20 @@ struct GameDraw {
             scope.guardInspection();
             // A failed inspection must not change the original draw. begin()
             // already rolls back; also handle an exception in diagnostics.
-            if(selected)selected->potato.end();
-            try{Runtime::instance().textureReport(0,"Potato inspection failed; native game sampler bindings retained.",false);}catch(...){}
+            if(selected){
+                const auto &degrader=graphicsDegraderModule();
+                if(selected->graphicsDegrader&&degrader.ready)degrader.end(selected->graphicsDegrader);
+                selected->potato.end();
+            }
+            try{Runtime::instance().textureReport(0,"Graphics degrader inspection failed; native game sampler bindings retained.",false);}catch(...){}
         }
     }
     ~GameDraw(){
-        if(selected)selected->potato.end(); // restore bindings BEFORE releasing guard/lock
+        if(selected){
+            const auto &degrader=graphicsDegraderModule();
+            if(selected->graphicsDegrader&&degrader.ready)degrader.end(selected->graphicsDegrader);
+            selected->potato.end(); // restore bindings BEFORE releasing guard/lock
+        }
         if(scope.ownsLock())publishDeferredCopyAudit();
     }
 };
@@ -1014,7 +1078,10 @@ void removeContextState(unsigned provider,std::uintptr_t display,std::uintptr_t 
     auto &h=hooks();std::lock_guard<std::mutex> lock(h.renderMutex);DeferredCopyAuditPublication publication;drainResources();
     h.provenance.forget({provider,display,context});const auto it=h.contexts.find({provider,display,context});
     if(it==h.contexts.end())return;
-    Runtime::instance().releasePresentation(it->second->renderer,reinterpret_cast<std::uintptr_t>(it->second.get()));h.contexts.erase(it);
+    Runtime::instance().releasePresentation(it->second->renderer,reinterpret_cast<std::uintptr_t>(it->second.get()));
+    const auto &degrader=graphicsDegraderModule();
+    if(it->second->graphicsDegrader&&degrader.ready)degrader.destroy(it->second->graphicsDegrader);
+    h.contexts.erase(it);
 }
 BOOL WINAPI removeWgl(HGLRC context){
     auto &h=hooks();h.wglDispatchRevision.fetch_add(1);

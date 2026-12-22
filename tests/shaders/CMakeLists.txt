@@ -116,7 +116,8 @@ if(WIN32)
 endif()
 add_test(NAME shader-texture-quality-policy COMMAND shader-texture-quality-test)
 add_executable(shader-gl-texture-safety-test gl_texture_override_test.cpp
-    "${shader_dir}/GlTextureOverride.cpp" "${shader_dir}/GlPipeline.cpp")
+    "${shader_dir}/GlTextureOverride.cpp" "${shader_dir}/GlPipeline.cpp"
+    "${shader_dir}/GraphicsDegrader.cpp")
 target_include_directories(shader-gl-texture-safety-test PRIVATE "${shader_dir}")
 add_test(NAME shader-gl-texture-safety COMMAND shader-gl-texture-safety-test)
 find_package(Threads REQUIRED)

@@ -47,16 +47,20 @@ Catalog decode(const QByteArray &index, const std::function<QByteArray(const QSt
             entry.packageSha256 = object.value(QStringLiteral("packageSha256")).toString();
             const auto dllHash = object.value(QStringLiteral("dllSha256")).toString();
             const auto qmlHash = object.value(QStringLiteral("qmldirSha256")).toString();
-            need(object.size() == 5 && version.match(entry.qtVersion).hasMatch()
+            const auto degraderHash = object.value(QStringLiteral("graphicsDegraderSha256")).toString();
+            need(object.size() == 6 && version.match(entry.qtVersion).hasMatch()
                  && entry.id == QLatin1String("qt-") + entry.qtVersion && !versions.contains(entry.qtVersion)
-                 && hash(entry.packageSha256) && hash(dllHash) && hash(qmlHash), "Ambiguous/unsafe shader bundle identity or hash.");
+                 && hash(entry.packageSha256) && hash(dllHash) && hash(qmlHash) && hash(degraderHash), "Ambiguous/unsafe shader bundle identity or hash.");
             versions.insert(entry.qtVersion);
             entry.payload.dll = read(entry.id + QStringLiteral("/BSIShaders.dll"));
+            entry.payload.graphicsDegraderDll = read(entry.id + QStringLiteral("/GraphicsDegrader.dll"));
             entry.payload.qmldir = read(entry.id + QStringLiteral("/qmldir"));
-            total += entry.payload.dll.size() + entry.payload.qmldir.size();
+            total += entry.payload.dll.size() + entry.payload.graphicsDegraderDll.size() + entry.payload.qmldir.size();
             need(!entry.payload.dll.isEmpty() && entry.payload.dll.size() <= 128LL * 1024 * 1024
+                 && !entry.payload.graphicsDegraderDll.isEmpty() && entry.payload.graphicsDegraderDll.size() <= 128LL * 1024 * 1024
                  && entry.payload.qmldir.size() <= 1024 && total <= 256LL * 1024 * 1024, "Embedded shader package exceeds its bounds.");
-            need(ShaderPackage::sha256(entry.payload.dll) == dllHash && ShaderPackage::sha256(entry.payload.qmldir) == qmlHash
+            need(ShaderPackage::sha256(entry.payload.dll) == dllHash && ShaderPackage::sha256(entry.payload.graphicsDegraderDll) == degraderHash
+                 && ShaderPackage::sha256(entry.payload.qmldir) == qmlHash
                  && ShaderPackage::payloadHash(entry.payload) == entry.packageSha256, "Embedded shader package hash mismatch; installation is disabled.");
             const auto description = ShaderPackage::describe(entry.payload);
             need(description.ok && description.qtVersion == entry.qtVersion, "Embedded shader descriptor/entry points do not match the bundle index.");

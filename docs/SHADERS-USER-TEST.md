@@ -64,10 +64,11 @@ do not establish that your player's game presentation works on your GPU/driver.
    with hidden/custom-icon tabs. Native About callbacks and icons must stay
    correct. Its icon can be customized or hidden like the other tab icons.
 
-The owned module directory contains exactly four files:
+The owned module directory contains exactly five files, including the separate regular `GraphicsDegrader.dll` helper:
 
 ```
 BSIShaders/BSIShaders.dll
+BSIShaders/GraphicsDegrader.dll
 BSIShaders/qmldir
 BSIShaders/bsi-shaders-owner.json
 BSIShaders/THIRD-PARTY-NOTICES.txt
@@ -75,9 +76,11 @@ BSIShaders/THIRD-PARTY-NOTICES.txt
 
 The last file accompanies binary redistribution. Do not add other files to this
 owned directory; conflicts are preserved, not silently deleted. No Qt/VC/system
-runtime replacement is installed. The optional import is caught: if the module
-is missing or fails to load, native startup should continue with the shader row
-inactive. This fallback still requires testing in the real player.
+runtime replacement is installed. The native QML import is caught: if
+`BSIShaders.dll` fails to load, native startup should continue with the shader
+row inactive. If the separate `GraphicsDegrader.dll` is absent or fails its
+pinned C-ABI check, shader effects remain independent and the degrader bypasses
+to native sampling. Both failure paths still require testing in the real player.
 
 ## Native Settings actions
 

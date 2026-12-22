@@ -69,7 +69,9 @@ public:
     // eight texture units. Unlike the reference DLL's permanent mutation, this
     // BSI integration snapshots and restores every changed value around one draw
     // so Off/strength changes take effect immediately and the game state survives.
+#ifndef BSI_GRAPHICS_DEGRADER_EXTERNAL
     unsigned beginPotatoLod(int strength);
+#endif
     // Returns the number of bindings temporarily replaced for this draw.
     // Call end() AFTER the original draw; begin() already restores ACTIVE_TEXTURE
     // and rolls back every binding before propagating an inspection exception.

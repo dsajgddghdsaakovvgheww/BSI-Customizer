@@ -358,11 +358,11 @@ Rectangle {
                 + " " + qsTr("Current saved setting: %1.").arg(current)
         if (Engine.saved.potatoGraphic && textureStrength(Engine.saved) === 0)
             return qsTr("Graphics degrader On · 0% strength. Original OpenGL LOD state is retained.")
-                + (Engine.metrics.potatoControlConnected ? "" : qsTr(" Inject BSIShaders.dll into HD-Player.exe to connect the control link."))
+                + (Engine.metrics.potatoControlConnected ? "" : qsTr(" Open native Settings → Shaders to load BSIShaders.dll and its separate GraphicsDegrader.dll companion."))
         var status = qsTr("Graphics degrader %1 · %2% strength. ").arg(Engine.saved.potatoGraphic ? qsTr("On") : qsTr("Off")).arg(textureStrength(Engine.saved))
             + (Engine.metrics.textureStatus || qsTr("Waiting for the potato.zip desktop OpenGL LOD profile to run on an eligible owned draw."))
         if (Engine.saved.potatoGraphic && !Engine.metrics.potatoControlConnected)
-            status += qsTr(" Inject BSIShaders.dll into HD-Player.exe to connect the control link.")
+            status += qsTr(" Open native Settings → Shaders to load BSIShaders.dll and its separate GraphicsDegrader.dll companion.")
         return status
     }
     function closeRestartPrompt() {
