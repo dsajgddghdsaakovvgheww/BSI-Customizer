@@ -239,9 +239,10 @@ jobs:
           python3 tests/shaders/run_ci_tests.py --command python3 tests/shaders_gpu_test.py
           BSI_TEST_TEXTURE_QUALITY=1 BSI_SHADERS_EGL_CLIENT_VERSION=3 python3 tests/shaders/run_ci_tests.py --command python3 tests/shaders_gpu_test.py
           BSI_TEST_COPY_IMAGE=1 BSI_TEST_TEXTURE_QUALITY=1 BSI_SHADERS_EGL_API=opengl python3 tests/shaders/run_ci_tests.py --command python3 tests/shaders_gpu_test.py
-      # The old nonsharing-pbuffer pixel test exercised draw-time sampler
-      # substitution. That path was replaced by upload-time resampling, so this
-      # legacy assertion is not part of the current integration contract.
+      # The old nonsharing-pbuffer pixel assertion targets the superseded
+      # private-sampler path. The current potato.zip profile is scoped to owned
+      # desktop-OpenGL draws and is restored immediately after each draw; this
+      # legacy pbuffer assertion is not the current integration contract.
       - name: Retain authored native/Strong/Off texture images and measured mip evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -42,6 +42,7 @@ struct Metrics {
     // Non-injected hook entries anywhere in this process while a GL game source
     // is selected and Potato is active. May include aliases/foreign routes.
     std::uint64_t textureHookDrawCalls=0,textureHookTransferCalls=0,textureHookImageCopyCalls=0,textureHookNativeImageCalls=0;
+    std::uint64_t textureUploadCalls=0,textureUploadsResampled=0;
     GlTransferAudit textureTransferAudit;
     std::string textureLastBypass;
     // Retain the actual producer's detail across later compositor inspections.
@@ -89,6 +90,7 @@ public:
     // separately counts pre-route coverage when a GL presentation is selected.
     bool textureHookEntry(TextureHookKind kind,std::uint64_t *revision=nullptr);
     void textureTransferAuditReport(const GlTransferAttempt &attempt);
+    void textureUploadReport(bool resampled,std::uint64_t revision);
     void textureConsumerReport(unsigned inputs,std::uint64_t revision);
     void textureTransferReport(unsigned inputs,std::uint64_t revision);
     void textureDeferredCopyReport(unsigned copies,unsigned inputs,std::uint64_t revision);
