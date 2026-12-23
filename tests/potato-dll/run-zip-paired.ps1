@@ -31,7 +31,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [System.IO.Compression.ZipFile]::OpenRead($WorkspaceZip)
 try {
     $entry = $archive.GetEntry('version.dll')
-    Require ($null -ne $entry -and $entry.Length -eq 483328) 'Exact ZIP version.dll member is missing or has a different size'
+    Require ($null -ne $entry -and $entry.Length -eq 484864) 'Exact ZIP version.dll member is missing or has a different size'
     $input = $entry.Open()
     $buffer = [System.IO.MemoryStream]::new()
     try { $input.CopyTo($buffer); $entryBytes = $buffer.ToArray() }
