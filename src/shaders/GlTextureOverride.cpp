@@ -353,8 +353,15 @@ bool GlTextureOverride::initialize(ResolveGl resolve,void *user,std::string *err
     const auto *raw=g.GetString(0x1f02);if(!raw)return fail("GL version could not be identified for Potato.");
     const std::string version(reinterpret_cast<const char*>(raw));g.es=version.find("OpenGL ES")!=std::string::npos;
     int major=0,minor=0;const auto first=version.find_first_of("0123456789");
-    if(first==std::string::npos||std::sscanf(version.c_str()+first,"%d.%d",&major,&minor)!=2
-       ||major<3||(major==3&&minor<(g.es?1:3)))
+    int parsedVersion=0;
+    if(first!=std::string::npos){
+#if defined(_MSC_VER)
+        parsedVersion=::sscanf_s(version.c_str()+first,"%d.%d",&major,&minor);
+#else
+        parsedVersion=std::sscanf(version.c_str()+first,"%d.%d",&major,&minor);
+#endif
+    }
+    if(parsedVersion!=2||major<3||(major==3&&minor<(g.es?1:3)))
         return fail("Potato requires GL 3.3 / GLES 3.1 with queryable texture levels and private sampler objects. This path is left untouched.");
     g.GetIntegerv(0x821d,&g.extensionCount);
     if(g.extensionCount<0||g.extensionCount>4096)return fail("GL extension/protection state could not be qualified; original textures retained.");
@@ -943,11 +950,11 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
         std::snprintf(counts,sizeof(counts)," sampler2D slots=%u; units decoded=%u (no-location=%u, out-of-range=%u, shared=%u, unbound=%u); bound textures=%u; mip chains generated=%u; draw-attachment feedback=%u; ineligible mip/color/protection=%u; sampler-policy refusals=%u; private-sampler failures=%u.",samplers,decodedUnits,skippedNoLocation,skippedUnitRange,skippedSharedUnit,skippedUnboundUnit,bound,generatedCount,feedback,noChain,descriptor,replacementFailure);
         *detail+=counts;
         if(noChain){
-            const auto count=[&](Impl::MipRefusal why){return mipRefusals[static_cast<std::size_t>(why)];};
+            const auto mipRefusalCount=[&](Impl::MipRefusal why){return mipRefusals[static_cast<std::size_t>(why)];};
             const auto &m=firstMipRefusal;char state[768]{};
             std::snprintf(state,sizeof(state)," Mip first blockers: protected=%u; range=%u; dimensions=%u; format=%u; incomplete-required-level=%u; single-level=%u; storage-metadata=%u; base-only-filter=%u (accepted when levels exist). First: %s; base/max=%d/%d; immutable=%d; storage/view-levels=%d/%d; effective-base/max=%d/%d; size=%dx%d; internal-format=0x%x; failed-level=%d; source-min-filter=0x%x. Unqueried range/dimension fields are -1; internal-format=0 means not inspected.",
-                count(Impl::MipRefusal::Protection),count(Impl::MipRefusal::Range),count(Impl::MipRefusal::Dimensions),
-                count(Impl::MipRefusal::Format),count(Impl::MipRefusal::Incomplete),count(Impl::MipRefusal::SingleLevel),count(Impl::MipRefusal::Storage),count(Impl::MipRefusal::BaseOnlyFilter),
+                mipRefusalCount(Impl::MipRefusal::Protection),mipRefusalCount(Impl::MipRefusal::Range),mipRefusalCount(Impl::MipRefusal::Dimensions),
+                mipRefusalCount(Impl::MipRefusal::Format),mipRefusalCount(Impl::MipRefusal::Incomplete),mipRefusalCount(Impl::MipRefusal::SingleLevel),mipRefusalCount(Impl::MipRefusal::Storage),mipRefusalCount(Impl::MipRefusal::BaseOnlyFilter),
                 Impl::mipDiagnostic(m.refusal),m.base,m.last,m.immutable,m.storage,m.view,m.effectiveBase,m.effectiveLast,m.width,m.height,U(m.format),m.failedLevel,U(m.filter));
             *detail+=state;
         }

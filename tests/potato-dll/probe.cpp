@@ -211,14 +211,14 @@ int probe(const wchar_t *report,bool sampler,bool independent=false,bool compani
         const auto destroy=getExport<BsiGraphicsDegraderApi::DestroyFn>(module,"GraphicsDegraderDestroy");
         require(descriptor&&std::strcmp(descriptor,"BSI_GRAPHICS_DEGRADER_V1;ARCH=x64;ABI=msvc;BUILD=release;END;")==0
                 &&create&&begin&&end&&destroy,"actual companion exports its reviewed x64 C ABI");
-        char message[512]{};void *context=create(&resolveGl,nullptr,0,message,sizeof(message));
-        if(!context){FreeLibrary(module);fail("actual companion initialization failed safely");}
+        char message[512]{};void *degraderContext=create(&resolveGl,nullptr,0,message,sizeof(message));
+        if(!degraderContext){FreeLibrary(module);fail("actual companion initialization failed safely");}
         constexpr GLenum caps[5]={0x0b60,0x0b10,0x0b41,0x0b24,0x0b20};
         constexpr GLenum hints[5]={0x0c54,0x0c50,0x0c51,0x84ef,0x8b8b};
         std::array<BOOL,5> capsBefore{};std::array<GLint,5> hintsBefore{};
         for(unsigned i=0;i<5;++i){capsBefore[i]=glIsEnabled(caps[i]);glGetIntegerv(hints[i],&hintsBefore[i]);}
         const auto sourceParams=params();
-        const auto changedCount=begin(context,100);
+        const auto changedCount=begin(degraderContext,100);
         const auto changedParams=params();
         GLint currentActive=0;glGetIntegerv(0x84e0,&currentActive);
         bool planned=changedCount>0&&currentActive==0x84c0+3
@@ -227,7 +227,7 @@ int probe(const wchar_t *report,bool sampler,bool independent=false,bool compani
         Uniform1f(scaleLocation,1.f);draw();const auto degraded=pixel();
         Uniform1f(scaleLocation,16.f);draw();const auto degradedMinified=pixel();
         const bool pixels=mipFor(degraded)==3&&mipFor(degradedMinified)==6;
-        end(context);
+        end(degraderContext);
         const auto restoredParams=params();
         for(unsigned i=0;i<5;++i){
             capsBefore[i]=capsBefore[i]==0?FALSE:TRUE;
@@ -240,7 +240,7 @@ int probe(const wchar_t *report,bool sampler,bool independent=false,bool compani
         Uniform1f(scaleLocation,16.f);draw();const auto offMinified=pixel();
         const bool restored=restoredParams==sourceParams&&offPixel==before&&offMinified==nativeMinified
             &&glGetError()==GL_NO_ERROR;
-        destroy(context);FreeLibrary(module);
+        destroy(degraderContext);FreeLibrary(module);
         FILE *file=nullptr;require(_wfopen_s(&file,report,L"wb")==0&&file,"create sanitized production-companion report");
         const auto truth=[](bool value){return value?"true":"false";};
         std::fprintf(file,
