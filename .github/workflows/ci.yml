@@ -20,11 +20,11 @@ on:
         type: boolean
         required: false
         default: false
-      potato_zip_transfer_url:
-        description: 'One-use, 15-minute private relay URL for the exact ZIP comparison; leave blank otherwise'
-        type: string
+      test_potato_zip_paired:
+        description: 'Opt in: compare the exact hash-pinned potato.zip already in this revision against the production degrader on offline software WGL'
+        type: boolean
         required: false
-        default: ''
+        default: false
 
 permissions:
   contents: read
@@ -63,7 +63,7 @@ jobs:
 
   potato-exact-zip-paired:
     name: Exact supplied ZIP vs production degrader (one-run software WGL)
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.potato_zip_transfer_url != '' && !inputs.test_supplied_dll && !inputs.test_potato_dll }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_potato_zip_paired && !inputs.test_supplied_dll && !inputs.test_potato_dll }}
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
@@ -108,17 +108,10 @@ jobs:
         run: |
           python tests/potato-dll/prepare_mesa.py --work "$env:RUNNER_TEMP/potato-probe-data" --sevenzip "$env:ProgramFiles/7-Zip/7z.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Pinned software-WGL provider preparation failed' }
-      - name: Fetch and hash-check the exact one-use ZIP (URL masked; data remains in runner temp)
-        shell: pwsh
-        env:
-          POTATO_ZIP_TRANSFER_URL: ${{ inputs.potato_zip_transfer_url }}
-        run: |
-          python tests/potato-dll/fetch_local_zip.py "$env:RUNNER_TEMP/potato-probe-data/potato.zip"
-          if ($LASTEXITCODE -ne 0) { throw 'Exact ZIP transfer or SHA-256 verification failed' }
       - name: Compare exact ZIP DLL then production companion on identical authored WGL mip fixtures
         shell: pwsh
         run: |
-          ./tests/potato-dll/run-zip-paired.ps1 -ExplicitlyAllowOriginalDll -WorkspaceZip "$env:RUNNER_TEMP/potato-probe-data/potato.zip" -Prepared "$env:RUNNER_TEMP/potato-probe-data" -Build "$env:GITHUB_WORKSPACE/build-potato-probe" -Results "$env:RUNNER_TEMP/potato-probe-results"
+          ./tests/potato-dll/run-zip-paired.ps1 -ExplicitlyAllowOriginalDll -WorkspaceZip "$env:GITHUB_WORKSPACE/potato.zip" -Prepared "$env:RUNNER_TEMP/potato-probe-data" -Build "$env:GITHUB_WORKSPACE/build-potato-probe" -Results "$env:RUNNER_TEMP/potato-probe-results"
       - name: Upload sanitized fixture measurements only (never ZIP, DLL, or raw logs)
         if: always()
         uses: actions/upload-artifact@v4
@@ -132,6 +125,7 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item -LiteralPath "$env:RUNNER_TEMP/potato-probe-data" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath "$env:GITHUB_WORKSPACE/potato.zip" -Force -ErrorAction SilentlyContinue
 
   rpc-scan-regression:
     if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.test_supplied_dll && !inputs.test_potato_dll) }}
