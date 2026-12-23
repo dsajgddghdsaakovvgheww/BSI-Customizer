@@ -8,7 +8,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-StrictMode -Version Latest
-function Require([bool]$Okay,[string]$Message) { if (-not $Okay) { throw $Message } }
+function Require([bool]$Okay,[string]$Message) {
+    if (-not $Okay) {
+        Write-Output ('::error title=Potato paired prerequisite::' + $Message)
+        throw $Message
+    }
+}
 function Write-BoundedEvidence([string]$Title,[object]$Data) {
     $compact = ConvertTo-Json -InputObject $Data -Compress -Depth 6
     if ($compact.Length -gt 3600) { throw 'Sanitized ZIP-probe evidence exceeds reporting budget' }
@@ -18,8 +23,10 @@ if (-not $ExplicitlyAllowOriginalDll) { throw 'Exact ZIP execution requires expl
 $zipHash = '347bd3e2878623c096de2641be29908e046b37596db343e291fb8b39ef184e2e'
 $dllHash = 'a18040d4ddb579863237ebc234f0686a6c4df053df923d6830596e3e60fc045a'
 Require ((Get-FileHash -LiteralPath $WorkspaceZip -Algorithm SHA256).Hash.ToLowerInvariant() -eq $zipHash) 'Local potato.zip bytes differ from the reviewed workspace archive'
+Write-Output '::notice title=Potato paired progress::exact workspace ZIP hash verified'
 $preparedManifest = Get-Content (Join-Path $Prepared 'manifest.json') -Raw | ConvertFrom-Json
 Require ($preparedManifest.mesaArchiveSha256 -eq '19c74aad7b09e682473b8de4c35b47e6498de97b71cae5511a231b8eb02f2b22') 'Wrong pinned Mesa software provider'
+Write-Output '::notice title=Potato paired progress::pinned Mesa manifest verified'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [System.IO.Compression.ZipFile]::OpenRead($WorkspaceZip)
 try {
@@ -32,6 +39,7 @@ try {
 } finally { $archive.Dispose() }
 $entryHash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($entryBytes)).ToLowerInvariant()
 Require ($entryHash -eq $dllHash) 'Extracted version.dll bytes do not match the reviewed member'
+Write-Output '::notice title=Potato paired progress::exact version.dll member hash verified in memory'
 New-Item -ItemType Directory -Path $Results -Force | Out-Null
 $root = Join-Path $Prepared 'exact-zip-recipients'
 New-Item -ItemType Directory -Path $root | Out-Null
@@ -55,6 +63,7 @@ foreach ($dir in $probeDirs) {
         Copy-Item -LiteralPath $source -Destination (Join-Path $dir $entry.name)
     }
 }
+Write-Output '::notice title=Potato paired progress::test hosts and pinned Mesa DLL set staged'
 $profiles = @(Get-NetFirewallProfile | Select-Object Name,Enabled)
 $rules = @()
 $rows = @()
@@ -69,6 +78,7 @@ try {
         $app = $rule | Get-NetFirewallApplicationFilter
         Require ($rule.Enabled -eq 'True' -and $rule.Action -eq 'Block' -and $rule.Direction -eq 'Outbound' -and $app.Program -eq $program) 'Exact per-image outbound block could not be verified'
     }
+    Write-Output '::notice title=Potato paired progress::per-image outbound blocks verified'
     $env:BSI_POTATO_PROBE_APPROVED = '1'
     foreach ($case in @(
         @{ Name='zip-original-texture'; Program=$versionHost; Launcher=$degraderHost; Mode='texture'; Type='original' },
@@ -78,8 +88,10 @@ try {
     )) {
         $report = Join-Path $Results ($case.Name + '.json')
         $launchReport = $report + '.launch.json'
+        Write-Output ('::notice title=Potato paired case::starting ' + $case.Name)
         & $case.Launcher --launch $case.Program $report $case.Mode
         $exit = $LASTEXITCODE
+        Write-Output ('::notice title=Potato paired case::launcher exit ' + $case.Name + ' = ' + $exit)
         Require ((Test-Path -LiteralPath $report -PathType Leaf) -and (Get-Item -LiteralPath $report).Length -le 8192) 'Child did not return a bounded JSON report'
         Require ((Test-Path -LiteralPath $launchReport -PathType Leaf) -and (Get-Item -LiteralPath $launchReport).Length -le 1024) 'Contained launcher report missing'
         $launch = Get-Content -LiteralPath $launchReport -Raw | ConvertFrom-Json
