@@ -78,6 +78,7 @@ jobs:
       - name: Run synthetic fixed-file and hash-refusal tests
         run: python -m unittest discover -s tests/potato-dll -p '*_test.py'
       - name: Build probe hosts and the actual production GraphicsDegrader companion
+        id: build-probes
         shell: pwsh
         run: |
           $buildLog = Join-Path $env:RUNNER_TEMP 'potato-probe-build.log'
@@ -104,14 +105,31 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $env:GITHUB_WORKSPACE 'tests/potato-dll/run-zip-paired.ps1'), [ref]$tokens, [ref]$parseErrors) | Out-Null
           if ($parseErrors.Count -ne 0) { throw 'Paired runner PowerShell syntax validation failed' }
       - name: Prepare pinned Mesa llvmpipe WGL provider as data only
+        id: prepare-mesa
         shell: pwsh
         run: |
           python tests/potato-dll/prepare_mesa.py --work "$env:RUNNER_TEMP/potato-probe-data" --sevenzip "$env:ProgramFiles/7-Zip/7z.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Pinned software-WGL provider preparation failed' }
-      - name: Compare exact ZIP DLL then production companion on identical authored WGL mip fixtures
+      - name: Test exact ZIP DLL texture fixture
+        if: ${{ always() && steps.build-probes.outcome == 'success' && steps.prepare-mesa.outcome == 'success' }}
         shell: pwsh
         run: |
-          ./tests/potato-dll/run-zip-paired.ps1 -ExplicitlyAllowOriginalDll -WorkspaceZip "$env:GITHUB_WORKSPACE/potato.zip" -Prepared "$env:RUNNER_TEMP/potato-probe-data" -Build "$env:GITHUB_WORKSPACE/build-potato-probe" -Results "$env:RUNNER_TEMP/potato-probe-results"
+          ./tests/potato-dll/run-zip-paired.ps1 -ExplicitlyAllowOriginalDll -CaseName zip-original-texture -WorkspaceZip "$env:GITHUB_WORKSPACE/potato.zip" -Prepared "$env:RUNNER_TEMP/potato-probe-data" -Build "$env:GITHUB_WORKSPACE/build-potato-probe" -Results "$env:RUNNER_TEMP/potato-probe-results"
+      - name: Test production degrader texture fixture
+        if: ${{ always() && steps.build-probes.outcome == 'success' && steps.prepare-mesa.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          ./tests/potato-dll/run-zip-paired.ps1 -ExplicitlyAllowOriginalDll -CaseName production-texture -WorkspaceZip "$env:GITHUB_WORKSPACE/potato.zip" -Prepared "$env:RUNNER_TEMP/potato-probe-data" -Build "$env:GITHUB_WORKSPACE/build-potato-probe" -Results "$env:RUNNER_TEMP/potato-probe-results"
+      - name: Test exact ZIP DLL sampler fixture
+        if: ${{ always() && steps.build-probes.outcome == 'success' && steps.prepare-mesa.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          ./tests/potato-dll/run-zip-paired.ps1 -ExplicitlyAllowOriginalDll -CaseName zip-original-sampler -WorkspaceZip "$env:GITHUB_WORKSPACE/potato.zip" -Prepared "$env:RUNNER_TEMP/potato-probe-data" -Build "$env:GITHUB_WORKSPACE/build-potato-probe" -Results "$env:RUNNER_TEMP/potato-probe-results"
+      - name: Test production degrader sampler fixture
+        if: ${{ always() && steps.build-probes.outcome == 'success' && steps.prepare-mesa.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          ./tests/potato-dll/run-zip-paired.ps1 -ExplicitlyAllowOriginalDll -CaseName production-sampler -WorkspaceZip "$env:GITHUB_WORKSPACE/potato.zip" -Prepared "$env:RUNNER_TEMP/potato-probe-data" -Build "$env:GITHUB_WORKSPACE/build-potato-probe" -Results "$env:RUNNER_TEMP/potato-probe-results"
       - name: Upload sanitized fixture measurements only (never ZIP, DLL, or raw logs)
         if: always()
         uses: actions/upload-artifact@v4

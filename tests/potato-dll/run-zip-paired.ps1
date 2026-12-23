@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory=$true)][string]$Prepared,
     [Parameter(Mandatory=$true)][string]$Build,
     [Parameter(Mandatory=$true)][string]$Results,
+    [string]$CaseName,
     [switch]$ExplicitlyAllowOriginalDll
 )
 $ErrorActionPreference = 'Stop'
@@ -80,12 +81,17 @@ try {
     }
     Write-Output '::notice title=Potato paired progress::per-image outbound blocks verified'
     $env:BSI_POTATO_PROBE_APPROVED = '1'
-    foreach ($case in @(
+    $cases = @(
         @{ Name='zip-original-texture'; Program=$versionHost; Launcher=$degraderHost; Mode='texture'; Type='original' },
         @{ Name='production-texture'; Program=$degraderHost; Launcher=$degraderHost; Mode='degrader-texture'; Type='production' },
         @{ Name='zip-original-sampler'; Program=$versionHost; Launcher=$degraderHost; Mode='sampler'; Type='original' },
         @{ Name='production-sampler'; Program=$degraderHost; Launcher=$degraderHost; Mode='degrader-sampler'; Type='production' }
-    )) {
+    )
+    if ($CaseName) {
+        $cases = @($cases | Where-Object { $_.Name -eq $CaseName })
+        Require ($cases.Count -eq 1) 'Unknown paired case selector'
+    }
+    foreach ($case in $cases) {
         $report = Join-Path $Results ($case.Name + '.json')
         $launchReport = $report + '.launch.json'
         Write-Output ('::notice title=Potato paired case::starting ' + $case.Name)
