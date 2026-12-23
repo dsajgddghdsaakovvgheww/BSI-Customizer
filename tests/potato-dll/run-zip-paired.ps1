@@ -82,8 +82,8 @@ try {
     $env:BSI_POTATO_PROBE_APPROVED = '1'
     foreach ($case in @(
         @{ Name='zip-original-texture'; Program=$versionHost; Launcher=$degraderHost; Mode='texture'; Type='original' },
-        @{ Name='zip-original-sampler'; Program=$versionHost; Launcher=$degraderHost; Mode='sampler'; Type='original' },
         @{ Name='production-texture'; Program=$degraderHost; Launcher=$degraderHost; Mode='degrader-texture'; Type='production' },
+        @{ Name='zip-original-sampler'; Program=$versionHost; Launcher=$degraderHost; Mode='sampler'; Type='original' },
         @{ Name='production-sampler'; Program=$degraderHost; Launcher=$degraderHost; Mode='degrader-sampler'; Type='production' }
     )) {
         $report = Join-Path $Results ($case.Name + '.json')
