@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 #include "GlTextureQuality.h" // independent policy only; no BSI runtime/module
+#include "GraphicsDegraderApi.h"
 
 #if defined(BSI_IMPORT_DINPUT)
 extern "C" __declspec(dllimport) void proxy_DirectInput8Create();
@@ -116,9 +117,15 @@ template<class T>T gl(const char *name){
     require(p!=nullptr,name);return reinterpret_cast<T>(p);
 }
 #define LOAD(ret,name,...) const auto name=gl<ret(APIENTRY*)(__VA_ARGS__)>("gl" #name)
+void *resolveGl(const char *name,void *){
+    auto p=reinterpret_cast<void*>(wglGetProcAddress(name));const auto value=reinterpret_cast<std::intptr_t>(p);
+    if(!p||value==1||value==2||value==3||value==-1)
+        p=reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"opengl32.dll"),name));
+    return p;
+}
 std::array<unsigned char,4> pixel(){std::array<unsigned char,4> p{};glReadPixels(32,32,1,1,GL_RGBA,GL_UNSIGNED_BYTE,p.data());return p;}
 std::string color(const std::array<unsigned char,4> &p){return "["+std::to_string(p[0])+","+std::to_string(p[1])+","+std::to_string(p[2])+","+std::to_string(p[3])+"]";}
-int probe(const wchar_t *report,bool sampler,bool independent=false){
+int probe(const wchar_t *report,bool sampler,bool independent=false,bool companion=false){
     diagnosticReport=report;diagnosticStage=1;
     require(sizeof(void*)==8,"AMD64 probe");
     wchar_t approved[8]{};require(GetEnvironmentVariableW(L"BSI_POTATO_PROBE_APPROVED",approved,8)==1&&approved[0]==L'1',"offline child environment");
@@ -188,6 +195,63 @@ int probe(const wchar_t *report,bool sampler,bool independent=false){
     require(mipFor(nativeMinified)==4,"16-times texture gradients select native mip four before hooks");
     Uniform1f(scaleLocation,1.f);draw();require(pixel()==before,"restore baseline texture gradients");
     require(glGetError()==GL_NO_ERROR,"test-owned setup has no GL errors");
+    if(companion){
+        diagnosticStage=65;
+        const auto module=LoadLibraryW(L"GraphicsDegrader.dll");
+        require(module!=nullptr,"load the actual production GraphicsDegrader.dll beside the test host");
+        const auto descriptor=reinterpret_cast<const char*>(GetProcAddress(module,"GraphicsDegraderDescriptor"));
+        const auto create=reinterpret_cast<BsiGraphicsDegraderApi::CreateFn>(GetProcAddress(module,"GraphicsDegraderCreate"));
+        const auto begin=reinterpret_cast<BsiGraphicsDegraderApi::BeginFn>(GetProcAddress(module,"GraphicsDegraderBegin"));
+        const auto end=reinterpret_cast<BsiGraphicsDegraderApi::EndFn>(GetProcAddress(module,"GraphicsDegraderEnd"));
+        const auto destroy=reinterpret_cast<BsiGraphicsDegraderApi::DestroyFn>(GetProcAddress(module,"GraphicsDegraderDestroy"));
+        require(descriptor&&std::strcmp(descriptor,"BSI_GRAPHICS_DEGRADER_V1;ARCH=x64;ABI=msvc;BUILD=release;END;")==0
+                &&create&&begin&&end&&destroy,"actual companion exports its reviewed x64 C ABI");
+        char message[512]{};void *context=create(&resolveGl,nullptr,0,message,sizeof(message));
+        if(!context){FreeLibrary(module);fail("actual companion initialization failed safely");}
+        constexpr GLenum caps[5]={0x0b60,0x0b10,0x0b41,0x0b24,0x0b20};
+        constexpr GLenum hints[5]={0x0c54,0x0c50,0x0c51,0x84ef,0x8b8b};
+        std::array<BOOL,5> capsBefore{};std::array<GLint,5> hintsBefore{};
+        for(unsigned i=0;i<5;++i){capsBefore[i]=glIsEnabled(caps[i]);glGetIntegerv(hints[i],&hintsBefore[i]);}
+        const auto sourceParams=params();
+        const auto changedCount=begin(context,100);
+        const auto changedParams=params();
+        GLint currentActive=0;glGetIntegerv(0x84e0,&currentActive);
+        bool planned=changedCount>0&&currentActive==GL_TEXTURE0+3
+            &&changedParams[0]==3.f&&changedParams[1]==3.f
+            &&(!sampler||(changedParams[2]==3.f&&changedParams[3]==3.f));
+        Uniform1f(scaleLocation,1.f);draw();const auto degraded=pixel();
+        Uniform1f(scaleLocation,16.f);draw();const auto degradedMinified=pixel();
+        const bool pixels=mipFor(degraded)==3&&mipFor(degradedMinified)==6;
+        end(context);
+        const auto restoredParams=params();
+        for(unsigned i=0;i<5;++i){
+            capsBefore[i]=capsBefore[i]==0?FALSE:TRUE;
+            GLint enabledNow=glIsEnabled(caps[i]);
+            if(BOOL(enabledNow)!=capsBefore[i])planned=false;
+            GLint hintNow=0;glGetIntegerv(hints[i],&hintNow);
+            if(hintNow!=hintsBefore[i])planned=false;
+        }
+        Uniform1f(scaleLocation,1.f);draw();const auto offPixel=pixel();
+        Uniform1f(scaleLocation,16.f);draw();const auto offMinified=pixel();
+        const bool restored=restoredParams==sourceParams&&offPixel==before&&offMinified==nativeMinified
+            &&glGetError()==GL_NO_ERROR;
+        destroy(context);FreeLibrary(module);
+        FILE *file=nullptr;require(_wfopen_s(&file,report,L"wb")==0&&file,"create sanitized production-companion report");
+        const auto truth=[](bool value){return value?"true":"false";};
+        std::fprintf(file,
+            "{\"kind\":\"production-GraphicsDegrader-WGL-software-probe\",\"companionLoaded\":true,"
+            "\"softwareRenderer\":true,\"strength\":100,\"beginChangedCount\":%u,\"samplerBound\":%s,"
+            "\"textureBias\":%.3f,\"textureMinLod\":%.3f,\"samplerBias\":%.3f,\"samplerMinLod\":%.3f,"
+            "\"degradedPixel\":%s,\"degradedMip\":%d,\"degradedMinifiedPixel\":%s,\"degradedMinifiedMip\":%d,"
+            "\"offExact\":%s,\"stateRestored\":%s,\"passed\":%s,\"gameExecuted\":false,\"physicalGpuTested\":false}\n",
+            changedCount,truth(sampler),changedParams[0],changedParams[1],changedParams[2],changedParams[3],
+            color(degraded).c_str(),mipFor(degraded),color(degradedMinified).c_str(),mipFor(degradedMinified),
+            truth(planned),truth(restored),truth(pixels&&restored&&planned));
+        std::fclose(file);
+        std::printf("%s: production GraphicsDegrader strength=100 changed=%u degraded-mip=%d restored=%d\\n",
+                    pixels&&restored&&planned?"PASS":"FAIL",changedCount,mipFor(degraded),int(restored));
+        return pixels&&restored&&planned?0:4;
+    }
     if(independent){
         diagnosticStage=70;
         require(!imported,"independent comparison NEVER loads any original DLL");
@@ -363,10 +427,12 @@ int probe(const wchar_t *report,bool sampler,bool independent=false){
 int wmain(int argc,wchar_t **argv){
     if(argc==5&&std::wcscmp(argv[1],L"--launch")==0)return launch(argv[2],argv[3],argv[4]);
     if(argc==4&&std::wcscmp(argv[1],L"--probe")==0){
-        const bool sampler=std::wcscmp(argv[3],L"sampler")==0||std::wcscmp(argv[3],L"owned-sampler")==0;
+        const bool sampler=std::wcscmp(argv[3],L"sampler")==0||std::wcscmp(argv[3],L"owned-sampler")==0
+            ||std::wcscmp(argv[3],L"degrader-sampler")==0;
         const bool independent=std::wcscmp(argv[3],L"owned-texture")==0||std::wcscmp(argv[3],L"owned-sampler")==0;
-        require(sampler||independent||std::wcscmp(argv[3],L"texture")==0,"known test case only");
-        return probe(argv[2],sampler,independent);
+        const bool companion=std::wcscmp(argv[3],L"degrader-texture")==0||std::wcscmp(argv[3],L"degrader-sampler")==0;
+        require(sampler||independent||companion||std::wcscmp(argv[3],L"texture")==0,"known test case only");
+        return probe(argv[2],sampler,independent,companion);
     }
-    std::fputs("Explicit offline test only: --launch test-host.exe report.json texture|sampler|owned-texture|owned-sampler\n",stderr);return 64;
+    std::fputs("Explicit offline test only: --launch test-host.exe report.json texture|sampler|owned-texture|owned-sampler|degrader-texture|degrader-sampler\n",stderr);return 64;
 }
