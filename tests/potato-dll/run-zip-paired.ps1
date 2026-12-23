@@ -43,10 +43,10 @@ Require ($entryHash -eq $dllHash) 'Extracted version.dll bytes do not match the 
 Write-Output '::notice title=Potato paired progress::exact version.dll member hash verified in memory'
 New-Item -ItemType Directory -Path $Results -Force | Out-Null
 $root = Join-Path $Prepared 'exact-zip-recipients'
-New-Item -ItemType Directory -Path $root | Out-Null
+New-Item -ItemType Directory -Path $root -Force | Out-Null
 $versionDir = Join-Path $root 'zip-original'
 $degraderDir = Join-Path $root 'production-degrader'
-New-Item -ItemType Directory -Path $versionDir,$degraderDir | Out-Null
+New-Item -ItemType Directory -Path $versionDir,$degraderDir -Force | Out-Null
 $versionHost = Join-Path $versionDir 'PotatoProbe.exe'
 $degraderHost = Join-Path $degraderDir 'PotatoProbe.exe'
 Copy-Item (Join-Path $Build 'Release/potato-probe-version.exe') $versionHost
