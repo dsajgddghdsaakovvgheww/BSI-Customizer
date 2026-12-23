@@ -89,8 +89,19 @@ try {
         $report = Join-Path $Results ($case.Name + '.json')
         $launchReport = $report + '.launch.json'
         Write-Output ('::notice title=Potato paired case::starting ' + $case.Name)
-        & $case.Launcher --launch $case.Program $report $case.Mode
-        $exit = $LASTEXITCODE
+        $launcherProcess = $null
+        try {
+            $arguments = @('--launch', ('"' + $case.Program + '"'), ('"' + $report + '"'), $case.Mode)
+            $launcherProcess = Start-Process -FilePath $case.Launcher -ArgumentList $arguments -PassThru -NoNewWindow
+            $completed = $launcherProcess.WaitForExit(60000)
+            if (-not $completed) { $launcherProcess.Kill(); $launcherProcess.WaitForExit(); $exit = 124 }
+            else { $exit = $launcherProcess.ExitCode }
+        } catch {
+            Write-Output ('::error title=Potato launcher failure::' + $case.Name + ' threw ' + $_.Exception.GetType().Name)
+            $exit = 125
+        } finally {
+            if ($null -ne $launcherProcess) { $launcherProcess.Dispose() }
+        }
         Write-Output ('::notice title=Potato paired case::launcher exit ' + $case.Name + ' = ' + $exit)
         Require ((Test-Path -LiteralPath $report -PathType Leaf) -and (Get-Item -LiteralPath $report).Length -le 8192) 'Child did not return a bounded JSON report'
         Require ((Test-Path -LiteralPath $launchReport -PathType Leaf) -and (Get-Item -LiteralPath $launchReport).Length -le 1024) 'Contained launcher report missing'
