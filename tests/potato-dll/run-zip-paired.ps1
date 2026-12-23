@@ -144,10 +144,27 @@ try {
     $summary = [ordered]@{ scope='Exact potato.zip original DLL and production GraphicsDegrader DLL on the same isolated test-owned mip textures with pinned Mesa llvmpipe; no game/player/physical GPU'; zipSha256=$zipHash; originalDllSha256=$dllHash; caseCount=$rows.Count; everyCasePassed=(@($rows | Where-Object { -not $_.passed }).Count -eq 0); installed=$false; redistributed=$false; gameExecuted=$false; physicalGpuTested=$false }
     Write-BoundedEvidence 'Potato ZIP exact paired result' $summary
 } finally {
-    foreach ($name in $rules) { Remove-NetFirewallRule -Name $name -ErrorAction SilentlyContinue }
-    foreach ($profile in $profiles) { Set-NetFirewallProfile -Profile $profile.Name -Enabled ([bool]$profile.Enabled) }
-    Remove-Item -LiteralPath $originalPath -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $companionPath -Force -ErrorAction SilentlyContinue
+    $cleanupErrors = @()
+    foreach ($name in $rules) {
+        try {
+            Remove-NetFirewallRule -Name $name -ErrorAction Stop
+            if (Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue) { $cleanupErrors += 'firewall rule remains' }
+        } catch { $cleanupErrors += ('firewall rule removal: ' + $_.Exception.GetType().Name) }
+    }
+    foreach ($profile in $profiles) {
+        try { Set-NetFirewallProfile -Profile $profile.Name -Enabled ([bool]$profile.Enabled) -ErrorAction Stop | Out-Null }
+        catch { $cleanupErrors += ('firewall profile restore: ' + $_.Exception.GetType().Name) }
+    }
+    try { Remove-Item -LiteralPath $originalPath -Force -ErrorAction Stop }
+    catch { $cleanupErrors += ('original DLL cleanup: ' + $_.Exception.GetType().Name) }
+    try { Remove-Item -LiteralPath $companionPath -Force -ErrorAction Stop }
+    catch { $cleanupErrors += ('companion DLL cleanup: ' + $_.Exception.GetType().Name) }
+    if ($cleanupErrors.Count -gt 0) {
+        $detail = $cleanupErrors -join '; '
+        Write-Output ('::error title=Potato paired cleanup failed::' + $detail)
+        throw ('Paired probe cleanup failed: ' + $detail)
+    }
+    Write-Output '::notice title=Potato paired cleanup::temporary rules removed, firewall profiles restored, and staged DLLs deleted'
 }
 if (@($rows | Where-Object { -not $_.passed }).Count -ne 0) { throw 'Exact ZIP paired comparison had failing cases' }
 'PASS: the exact root potato.zip DLL and the actual production GraphicsDegrader.dll passed the same software-WGL authored mip/pixel fixtures, with the original never installed and all state checked for restoration.' | Out-File $env:GITHUB_STEP_SUMMARY -Append
