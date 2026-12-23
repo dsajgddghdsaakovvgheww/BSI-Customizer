@@ -81,15 +81,24 @@ jobs:
         shell: pwsh
         run: |
           $buildLog = Join-Path $env:RUNNER_TEMP 'potato-probe-build.log'
+          function Publish-SafeBuildDiagnostics([string]$title) {
+            $lines = @(Get-Content $buildLog | Select-String -Pattern 'CMake Error|fatal error|error C[0-9]+|LNK[0-9]+|could not|not found|No such' | Select-Object -Last 16 | ForEach-Object { $_.Line })
+            if ($lines.Count -eq 0) { $lines = @(Get-Content $buildLog -Tail 16) }
+            $detail = ($lines -join ' | ')
+            if ($detail.Length -gt 3000) { $detail = $detail.Substring($detail.Length - 3000) }
+            $detail = $detail.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
+            Write-Output ("::error title=$title::$detail")
+            Get-Content $buildLog -Tail 80 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
           cmake -S tests/potato-dll -B build-potato-probe -A x64 2>&1 | Tee-Object -FilePath $buildLog
           if ($LASTEXITCODE -ne 0) {
-            Get-Content $buildLog -Tail 80 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            throw 'Probe CMake configuration failed; safe build diagnostics are in the step summary'
+            Publish-SafeBuildDiagnostics 'Safe probe CMake configuration diagnostics'
+            throw 'Probe CMake configuration failed; diagnostic annotation attached'
           }
           cmake --build build-potato-probe --config Release --parallel 2>&1 | Tee-Object -FilePath $buildLog -Append
           if ($LASTEXITCODE -ne 0) {
-            Get-Content $buildLog -Tail 100 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-            throw 'Probe/production companion build failed; safe build diagnostics are in the step summary'
+            Publish-SafeBuildDiagnostics 'Safe probe build diagnostics'
+            throw 'Probe/production companion build failed; diagnostic annotation attached'
           }
           $tokens = $null; $parseErrors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $env:GITHUB_WORKSPACE 'tests/potato-dll/run-zip-paired.ps1'), [ref]$tokens, [ref]$parseErrors) | Out-Null
