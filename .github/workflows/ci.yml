@@ -82,7 +82,7 @@ jobs:
         run: |
           $buildLog = Join-Path $env:RUNNER_TEMP 'potato-probe-build.log'
           function Publish-SafeBuildDiagnostics([string]$title) {
-            $lines = @(Get-Content $buildLog | Select-String -Pattern 'CMake Error|fatal error|error C[0-9]+|LNK[0-9]+|could not|not found|No such' | Select-Object -Last 16 | ForEach-Object { $_.Line })
+            $lines = @(Get-Content $buildLog | Select-String -Pattern 'CMake Error|fatal error|error C[0-9]+|warning C[0-9]+|LNK[0-9]+|could not|not found|No such' | Select-Object -Last 16 | ForEach-Object { $_.Line })
             if ($lines.Count -eq 0) { $lines = @(Get-Content $buildLog -Tail 16) }
             $detail = ($lines -join ' | ')
             if ($detail.Length -gt 3000) { $detail = $detail.Substring($detail.Length - 3000) }

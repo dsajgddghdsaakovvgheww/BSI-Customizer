@@ -48,6 +48,11 @@ std::string json(const char *text){
     }return out+'"';
 }
 std::wstring quote(const std::wstring &s){require(s.find(L'"')==std::wstring::npos,"quoted test path");return L"\""+s+L"\"";}
+template<class T>T getExport(HMODULE module,const char *name){
+    static_assert(sizeof(T)==sizeof(FARPROC));
+    const auto raw=GetProcAddress(module,name);T result{};
+    std::memcpy(&result,&raw,sizeof(result));return result;
+}
 int launch(const wchar_t *program,const wchar_t *report,const wchar_t *sampling){
     wchar_t approved[8]{};require(GetEnvironmentVariableW(L"BSI_POTATO_PROBE_APPROVED",approved,8)==1&&approved[0]==L'1',"explicit offline-probe approval");
     // The workflow verifies an outbound firewall block for THIS exact child
@@ -199,11 +204,11 @@ int probe(const wchar_t *report,bool sampler,bool independent=false,bool compani
         diagnosticStage=65;
         const auto module=LoadLibraryW(L"GraphicsDegrader.dll");
         require(module!=nullptr,"load the actual production GraphicsDegrader.dll beside the test host");
-        const auto descriptor=reinterpret_cast<const char*>(GetProcAddress(module,"GraphicsDegraderDescriptor"));
-        const auto create=reinterpret_cast<BsiGraphicsDegraderApi::CreateFn>(GetProcAddress(module,"GraphicsDegraderCreate"));
-        const auto begin=reinterpret_cast<BsiGraphicsDegraderApi::BeginFn>(GetProcAddress(module,"GraphicsDegraderBegin"));
-        const auto end=reinterpret_cast<BsiGraphicsDegraderApi::EndFn>(GetProcAddress(module,"GraphicsDegraderEnd"));
-        const auto destroy=reinterpret_cast<BsiGraphicsDegraderApi::DestroyFn>(GetProcAddress(module,"GraphicsDegraderDestroy"));
+        const auto descriptor=getExport<const char*>(module,"GraphicsDegraderDescriptor");
+        const auto create=getExport<BsiGraphicsDegraderApi::CreateFn>(module,"GraphicsDegraderCreate");
+        const auto begin=getExport<BsiGraphicsDegraderApi::BeginFn>(module,"GraphicsDegraderBegin");
+        const auto end=getExport<BsiGraphicsDegraderApi::EndFn>(module,"GraphicsDegraderEnd");
+        const auto destroy=getExport<BsiGraphicsDegraderApi::DestroyFn>(module,"GraphicsDegraderDestroy");
         require(descriptor&&std::strcmp(descriptor,"BSI_GRAPHICS_DEGRADER_V1;ARCH=x64;ABI=msvc;BUILD=release;END;")==0
                 &&create&&begin&&end&&destroy,"actual companion exports its reviewed x64 C ABI");
         char message[512]{};void *context=create(&resolveGl,nullptr,0,message,sizeof(message));
@@ -216,7 +221,7 @@ int probe(const wchar_t *report,bool sampler,bool independent=false,bool compani
         const auto changedCount=begin(context,100);
         const auto changedParams=params();
         GLint currentActive=0;glGetIntegerv(0x84e0,&currentActive);
-        bool planned=changedCount>0&&currentActive==GL_TEXTURE0+3
+        bool planned=changedCount>0&&currentActive==0x84c0+3
             &&changedParams[0]==3.f&&changedParams[1]==3.f
             &&(!sampler||(changedParams[2]==3.f&&changedParams[3]==3.f));
         Uniform1f(scaleLocation,1.f);draw();const auto degraded=pixel();
