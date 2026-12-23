@@ -80,10 +80,17 @@ jobs:
       - name: Build probe hosts and the actual production GraphicsDegrader companion
         shell: pwsh
         run: |
-          cmake -S tests/potato-dll -B build-potato-probe -A x64
-          if ($LASTEXITCODE -ne 0) { throw 'Probe CMake configuration failed' }
-          cmake --build build-potato-probe --config Release --parallel
-          if ($LASTEXITCODE -ne 0) { throw 'Probe/production companion build failed' }
+          $buildLog = Join-Path $env:RUNNER_TEMP 'potato-probe-build.log'
+          cmake -S tests/potato-dll -B build-potato-probe -A x64 2>&1 | Tee-Object -FilePath $buildLog
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content $buildLog -Tail 80 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            throw 'Probe CMake configuration failed; safe build diagnostics are in the step summary'
+          }
+          cmake --build build-potato-probe --config Release --parallel 2>&1 | Tee-Object -FilePath $buildLog -Append
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content $buildLog -Tail 100 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            throw 'Probe/production companion build failed; safe build diagnostics are in the step summary'
+          }
           $tokens = $null; $parseErrors = $null
           [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $env:GITHUB_WORKSPACE 'tests/potato-dll/run-zip-paired.ps1'), [ref]$tokens, [ref]$parseErrors) | Out-Null
           if ($parseErrors.Count -ne 0) { throw 'Paired runner PowerShell syntax validation failed' }
