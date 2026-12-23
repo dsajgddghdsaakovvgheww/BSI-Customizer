@@ -152,8 +152,14 @@ try {
         } catch { $cleanupErrors += ('firewall rule removal: ' + $_.Exception.GetType().Name) }
     }
     foreach ($profile in $profiles) {
-        try { Set-NetFirewallProfile -Profile $profile.Name -Enabled ([bool]$profile.Enabled) -ErrorAction Stop | Out-Null }
-        catch { $cleanupErrors += ('firewall profile restore: ' + $_.Exception.GetType().Name) }
+        try {
+            Set-NetFirewallProfile -Profile ([string]$profile.Name) -Enabled ([string]$profile.Enabled) -ErrorAction Stop | Out-Null
+        } catch {
+            $reason = [string]$_.Exception.Message
+            if ($reason.Length -gt 240) { $reason = $reason.Substring(0,240) }
+            $reason = $reason.Replace('%','%25').Replace(':','%3A').Replace("`r",'%0D').Replace("`n",'%0A')
+            $cleanupErrors += ('firewall profile restore (' + [string]$profile.Name + '): ' + $_.Exception.GetType().Name + ' ' + $reason)
+        }
     }
     try { Remove-Item -LiteralPath $originalPath -Force -ErrorAction Stop }
     catch { $cleanupErrors += ('original DLL cleanup: ' + $_.Exception.GetType().Name) }
