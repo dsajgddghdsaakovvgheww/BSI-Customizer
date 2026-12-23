@@ -2,6 +2,7 @@
 #ifdef _WIN32
 #include "GlPipeline.h"
 #include "GlTextureOverride.h"
+#include "GraphicsDegraderApi.h"
 #include "GlDrawCalls.h"
 #include "GlDrawScope.h"
 #include "GlProducerRoute.h"
@@ -22,6 +23,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -78,13 +80,51 @@ struct EglProvider {
     std::map<DrawableKey,std::uintptr_t> pbuffers; // observed unprotected pbuffer creation -> unique lifetime
     std::uintptr_t nextPbuffer=1;
 };
+struct GraphicsDegraderModule {
+    HMODULE module=nullptr;
+    BsiGraphicsDegraderApi::CreateFn create=nullptr;
+    BsiGraphicsDegraderApi::BeginFn begin=nullptr;
+    BsiGraphicsDegraderApi::EndFn end=nullptr;
+    BsiGraphicsDegraderApi::DestroyFn destroy=nullptr;
+    bool ready=false;
+};
+const GraphicsDegraderModule &graphicsDegraderModule(){
+    static const GraphicsDegraderModule api=[](){
+        GraphicsDegraderModule result;
+        HMODULE self=nullptr;
+        static int moduleAddressMarker=0;
+        const auto address=reinterpret_cast<LPCWSTR>(&moduleAddressMarker);
+        if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,address,&self))return result;
+        wchar_t path[32768]{};const DWORD length=GetModuleFileNameW(self,path,DWORD(std::size(path)));
+        if(!length||length>=std::size(path))return result;
+        wchar_t *slash=nullptr;for(wchar_t *p=path;*p;++p)if(*p==L'\\'||*p==L'/')slash=p;
+        if(!slash)return result;
+        const wchar_t name[]=L"GraphicsDegrader.dll";
+        if(std::size(path)-std::size_t(slash-path)-1<std::size(name))return result;
+        std::copy(std::begin(name),std::end(name),slash+1);
+        result.module=LoadLibraryExW(path,nullptr,LOAD_WITH_ALTERED_SEARCH_PATH);
+        if(!result.module)return result;
+        const auto descriptor=reinterpret_cast<const char*>(GetProcAddress(result.module,"GraphicsDegraderDescriptor"));
+        result.create=reinterpret_cast<BsiGraphicsDegraderApi::CreateFn>(GetProcAddress(result.module,"GraphicsDegraderCreate"));
+        result.begin=reinterpret_cast<BsiGraphicsDegraderApi::BeginFn>(GetProcAddress(result.module,"GraphicsDegraderBegin"));
+        result.end=reinterpret_cast<BsiGraphicsDegraderApi::EndFn>(GetProcAddress(result.module,"GraphicsDegraderEnd"));
+        result.destroy=reinterpret_cast<BsiGraphicsDegraderApi::DestroyFn>(GetProcAddress(result.module,"GraphicsDegraderDestroy"));
+        result.ready=descriptor&&std::strcmp(descriptor,"BSI_GRAPHICS_DEGRADER_V1;ARCH=x64;ABI=msvc;BUILD=release;END;")==0
+            &&result.create&&result.begin&&result.end&&result.destroy;
+        if(!result.ready){FreeLibrary(result.module);result={};}
+        return result;
+    }();
+    return api;
+}
 struct GameContext {
     GlPipeline pipeline;
     GlTextureOverride potato;
+    void *graphicsDegrader=nullptr;
+    bool graphicsDegraderAttempted=false;
     Renderer renderer=Renderer::Unknown;
     HWND window=nullptr;
     DrawableKey drawable{};
-    bool drawHooks=false,resourceHooks=false,uploadReady=false;
+    bool drawHooks=false,resourceHooks=false;
 };
 struct DrawHook {void *target=nullptr;std::atomic<void*> original{nullptr};std::atomic<unsigned> providers{0},contracts{0};};
 struct ResourceEvent {
@@ -110,7 +150,7 @@ struct Hooks {
     std::atomic<std::uint64_t> resourceSerial{0};
     std::uint64_t drainedResourceSerial=0; // renderMutex: evidence includes events only through this serial
     std::array<DrawHook,12> textureDeletes{},renderbufferDeletes{};
-    std::array<DrawHook,32> blits{},copies{},imageCopies{},textureUploads{},textureSubUploads{},eglCurrents{};
+    std::array<DrawHook,32> blits{},copies{},imageCopies{},eglCurrents{};
     std::array<std::array<DrawHook,eglAliasSlots>,eglDispatchNames.size()> eglAliases{};
     std::array<DrawHook,16> attributedCreates{},separateCurrents{},pbufferGets{},pbufferReleases{},pbufferDestroys{},pbufferBinds{};
     WglPbufferRegistry wglPbuffers;
@@ -334,6 +374,16 @@ struct GameCandidate {
             session->drawHooks=session->potato.initialize(resolve,egl,detail,protectionPossible)&&installDrawHooks(provider,egl);
         return session->drawHooks;
     }
+    bool initializeGraphicsDegrader(std::string *detail){
+        if(session->graphicsDegraderAttempted)return session->graphicsDegrader!=nullptr;
+        session->graphicsDegraderAttempted=true;
+        const auto &api=graphicsDegraderModule();
+        if(!api.ready){if(detail)*detail="The separate GraphicsDegrader.dll is missing or failed its ABI check.";return false;}
+        char message[384]{};
+        session->graphicsDegrader=api.create(resolve,egl,protectionPossible?1:0,message,sizeof(message));
+        if(!session->graphicsDegrader&&detail)*detail=message[0]?message:"GraphicsDegrader.dll could not initialize this desktop GL context.";
+        return session->graphicsDegrader!=nullptr;
+    }
     bool qualifyOutput(GlTextureUsage &usage)const{
         return qualifyGlProducerOutput(producerRoute,pbuffer,usage);
     }
@@ -362,7 +412,9 @@ struct GameDraw {
             if(!scope.mayInspect()||!scope.tryLock()){h.pendingCopyInvalidate.fetch_or(providers);return;}
             drainResources();const auto route=runtime.textureRoute();const auto quality=route.configuration;
             h.provenance.synchronize(route.object,route.revision);
-            if(!quality.active()||!route.object||!runtime.eligible(route.window)
+            if(!quality.active()||!quality.externalOverridesReviewed
+               ||quality.drawPolicy!=TextureDrawPolicy::OwnedMipCompatibility
+               ||!route.object||!runtime.eligible(route.window)
                ||h.drainedResourceSerial!=h.resourceSerial.load()){releaseAuditedBypass(scope);return;}
             for(unsigned provider=0;provider<=maximumEglProviders;++provider){
                 if(!(providers&(1u<<provider)))continue;
@@ -377,11 +429,28 @@ struct GameDraw {
                                           TextureDrawReason::NotInspected,TextureDepthFailure::None,scope.nested(),!exact,route.revision);
                     selected=nullptr;releaseAuditedBypass(scope);return;
                 }
-                // Potato is applied at upload time with the ENIGMA resampler.
-                // Do not also replace samplers or stack the former mip-LOD effect.
-                runtime.textureReport(0,"Potato texture-upload resampling is armed; sampler state and the separate frame shader remain unchanged. Waiting for an eligible opaque RGB/RGBA upload.",true,
-                                      TextureDrawReason::NotInspected,TextureDepthFailure::None,scope.nested(),!exact,route.revision);
-                selected=nullptr;releaseAuditedBypass(scope);return;
+                if(!candidate.initializeGraphicsDegrader(&detail)){
+                    runtime.textureReport(0,detail.empty()?"GraphicsDegrader.dll could not prepare this context; native sampling retained.":detail,false,
+                                          TextureDrawReason::NotInspected,TextureDepthFailure::None,scope.nested(),!exact,route.revision);
+                    selected=nullptr;releaseAuditedBypass(scope);return;
+                }
+                // The draw-hook coordinator remains in BSIShaders.dll. The
+                // independent GraphicsDegrader.dll owns the Potato GL profile
+                // state and exposes a tiny C ABI; its changes are restored after
+                // this draw so shader passes and native game state stay separate.
+                const auto &degrader=graphicsDegraderModule();
+                const unsigned changed=degrader.begin(session.graphicsDegrader,quality.strength);
+                if(changed){
+                    runtime.textureReport(changed,"Potato.zip LOD profile prepared for this draw; texture/sampler LOD bias and minimum LOD are restored immediately afterward.",true,
+                                          TextureDrawReason::Prepared,TextureDepthFailure::None,scope.nested(),!exact,route.revision);
+                    // Keep the inspection lease/guard through the native draw;
+                    // GameDraw's destructor restores GL state afterward.
+                    return;
+                }
+                selected=nullptr;
+                runtime.textureReport(0,"Potato LOD profile is enabled, but this desktop GL draw has no supported bound texture/sampler state; native sampling retained.",true,
+                                      TextureDrawReason::Policy,TextureDepthFailure::None,scope.nested(),!exact,route.revision);
+                releaseAuditedBypass(scope);return;
             }
             releaseAuditedBypass(scope);
         }catch(...){
@@ -391,12 +460,20 @@ struct GameDraw {
             scope.guardInspection();
             // A failed inspection must not change the original draw. begin()
             // already rolls back; also handle an exception in diagnostics.
-            if(selected)selected->potato.end();
-            try{Runtime::instance().textureReport(0,"Potato inspection failed; native game sampler bindings retained.",false);}catch(...){}
+            if(selected){
+                const auto &degrader=graphicsDegraderModule();
+                if(selected->graphicsDegrader&&degrader.ready)degrader.end(selected->graphicsDegrader);
+                selected->potato.end();
+            }
+            try{Runtime::instance().textureReport(0,"Graphics degrader inspection failed; native game sampler bindings retained.",false);}catch(...){}
         }
     }
     ~GameDraw(){
-        if(selected)selected->potato.end(); // restore bindings BEFORE releasing guard/lock
+        if(selected){
+            const auto &degrader=graphicsDegraderModule();
+            if(selected->graphicsDegrader&&degrader.ready)degrader.end(selected->graphicsDegrader);
+            selected->potato.end(); // restore bindings BEFORE releasing guard/lock
+        }
         if(scope.ownsLock())publishDeferredCopyAudit();
     }
 };
@@ -609,102 +686,6 @@ struct NativeTransferError {
     void returned(){value=GetLastError();}
     ~NativeTransferError(){SetLastError(value);}
 };
-// ENIGMA-style upload processing is intentionally separate from the sampler
-// inspector: it only needs a current, eligible player GL drawable and the
-// ordinary client-memory upload state. In particular it must not wait for the
-// first selected presentation callback (game textures are often uploaded first).
-bool preparePotatoUpload(unsigned providers,unsigned target,int level,int width,int height,
-                         unsigned format,unsigned type,const void *pixels,
-                         std::vector<unsigned char> *transformed,std::uint64_t *revision){
-    if(!transformed||!pixels)return false;
-    transformed->clear();auto &h=hooks();auto &runtime=Runtime::instance();
-    const auto route=runtime.textureRoute();const auto quality=route.configuration;
-    if(!quality.active())return false;
-    if(revision)*revision=route.revision;
-    for(unsigned provider=0;provider<=maximumEglProviders;++provider){
-        if(!(providers&(1u<<provider)))continue;
-        const auto context=contextFor(provider);if(!context)continue;
-        DrawableKey drawable{};const HWND window=drawableFor(provider,&drawable);
-        if(!window||!runtime.eligible(reinterpret_cast<std::uintptr_t>(window)))continue;
-        const auto renderer=rendererFor(provider);
-        if(family(renderer)!=RendererFamily::OpenGL||!runtime.accepts(renderer))continue;
-        auto *egl=provider?&h.egl[provider-1]:nullptr;
-        bool protectionPossible=false;
-        if(egl&&!unprotectedEgl(*egl,drawable,context,&protectionPossible))continue;
-        if(contextFor(provider)!=context)continue;
-        DrawableKey current{};drawableFor(provider,&current);if(current!=drawable)continue;
-        GlDrawScope scope(h.renderMutex,presenting);
-        if(!scope.mayInspect()||!scope.tryLock())continue;
-        drainResources();
-        const ContextKey key{provider,drawable.first,context};auto found=h.contexts.find(key);
-        if(found==h.contexts.end()){
-            if(h.contexts.size()>=16)continue;
-            found=h.contexts.emplace(key,std::make_unique<GameContext>()).first;
-        }
-        auto &session=*found->second;
-        session.window=window;session.drawable=drawable;session.renderer=renderer;
-        if(!session.uploadReady){
-            std::string detail;
-            session.uploadReady=session.potato.initializeUpload(resolve,egl,&detail,protectionPossible);
-        }
-        if(!session.uploadReady||contextFor(provider)!=context)continue;
-        if(!session.potato.resampleUpload(target,level,width,height,format,type,pixels,
-                                          quality.strength,transformed))continue;
-        const auto latest=runtime.textureRoute();
-        DrawableKey after{};drawableFor(provider,&after);
-        if(latest.revision!=route.revision||!latest.configuration.active()
-           ||after!=drawable||contextFor(provider)!=context||!runtime.eligible(reinterpret_cast<std::uintptr_t>(window))){
-            transformed->clear();continue;
-        }
-        return true;
-    }
-    return false;
-}
-template<unsigned Index> void WINAPI texImage2D(unsigned target,int level,int internalFormat,int width,int height,int border,
-                                              unsigned format,unsigned type,const void *pixels){
-    auto &hook=hooks().textureUploads[Index];
-    using Function=void(WINAPI*)(unsigned,int,int,int,int,int,unsigned,unsigned,const void*);
-    const auto original=reinterpret_cast<Function>(hook.original.load(std::memory_order_acquire));
-    NativeTransferError error;std::vector<unsigned char> transformed;const void *upload=pixels;
-    std::uint64_t revision=0;bool changed=false;
-    try{
-        auto &h=hooks();auto &runtime=Runtime::instance();
-        if(original&&pixels&&!h.stopping.load()&&!presenting
-           &&runtime.textureHookEntry(TextureHookKind::TextureUpload)){
-            changed=preparePotatoUpload(hook.providers.load(std::memory_order_acquire),target,level,width,height,
-                                        format,type,pixels,&transformed,&revision);
-            if(changed)upload=transformed.data();
-            runtime.textureUploadReport(changed,revision);
-        }
-    }catch(...){transformed.clear();upload=pixels;}
-    (void)internalFormat; // The source pixel layout, not the requested storage, governs resampling.
-    error.incoming();if(original)original(target,level,internalFormat,width,height,border,format,type,upload);error.returned();
-}
-template<std::size_t... Index> auto textureUploadCallbacks(std::index_sequence<Index...>){
-    return std::array<void*,sizeof...(Index)>{{reinterpret_cast<void*>(&texImage2D<Index>)...}};
-}
-template<unsigned Index> void WINAPI texSubImage2D(unsigned target,int level,int xoffset,int yoffset,int width,int height,
-                                                    unsigned format,unsigned type,const void *pixels){
-    auto &hook=hooks().textureSubUploads[Index];
-    using Function=void(WINAPI*)(unsigned,int,int,int,int,int,unsigned,unsigned,const void*);
-    const auto original=reinterpret_cast<Function>(hook.original.load(std::memory_order_acquire));
-    NativeTransferError error;std::vector<unsigned char> transformed;const void *upload=pixels;
-    std::uint64_t revision=0;bool changed=false;
-    try{
-        auto &h=hooks();auto &runtime=Runtime::instance();
-        if(original&&pixels&&xoffset==0&&yoffset==0&&!h.stopping.load()&&!presenting
-           &&runtime.textureHookEntry(TextureHookKind::TextureUpload)){
-            changed=preparePotatoUpload(hook.providers.load(std::memory_order_acquire),target,level,width,height,
-                                        format,type,pixels,&transformed,&revision);
-            if(changed)upload=transformed.data();
-            runtime.textureUploadReport(changed,revision);
-        }
-    }catch(...){transformed.clear();upload=pixels;}
-    error.incoming();if(original)original(target,level,xoffset,yoffset,width,height,format,type,upload);error.returned();
-}
-template<std::size_t... Index> auto textureSubUploadCallbacks(std::index_sequence<Index...>){
-    return std::array<void*,sizeof...(Index)>{{reinterpret_cast<void*>(&texSubImage2D<Index>)...}};
-}
 template<unsigned Index> void WINAPI blitFramebuffer(int sx0,int sy0,int sx1,int sy1,int dx0,int dy0,int dx1,int dy1,unsigned mask,unsigned filter){
     NativeTransferError error;
     auto &hook=hooks().blits[Index];
@@ -771,10 +752,9 @@ template<std::size_t N> bool resourceHook(std::array<DrawHook,N> &slots,const st
 bool installGlProcedure(unsigned provider,const char *name,void *target){
     if(!target||!name)return false;
     auto &h=hooks();const auto providers=1u<<provider;
-    static const auto textureUploads=textureUploadCallbacks(std::make_index_sequence<32>{});
-    static const auto textureSubUploads=textureSubUploadCallbacks(std::make_index_sequence<32>{});
-    if(std::strcmp(name,"glTexImage2D")==0)return resourceHook(h.textureUploads,textureUploads,target,providers);
-    if(std::strcmp(name,"glTexSubImage2D")==0)return resourceHook(h.textureSubUploads,textureSubUploads,target,providers);
+    // potato.zip changes sampler/texture LOD state at draw time. It does not
+    // rewrite upload pixels, so texture-image entry points are deliberately not
+    // intercepted by this direct-injection path.
     for(unsigned kind=0;kind<drawKinds;++kind)for(const auto *alias:glDrawNames[kind])
         if(alias&&std::strcmp(name,alias)==0)return resourceHook(h.draws[kind],drawCallbacks[kind],target,providers);
     static const auto blits=blitCallbacks(std::make_index_sequence<32>{}),copies=copyCallbacks(std::make_index_sequence<32>{});
@@ -982,14 +962,6 @@ bool installDrawHooks(unsigned provider,void *user,bool *complete){
         if(target&&!attached&&complete)*complete=false;
         any=attached||any;
     }
-    // Match ENIGMA's two client-memory upload entry points. Subimage regions are
-    // transformed only when they begin at (0,0), exactly as in its source; PBOs,
-    // custom unpack layouts and unsupported formats remain native pass-throughs.
-    // Missing optional upload procedures never disable presentation/draw hooks.
-    const auto upload=resolve("glTexImage2D",user);
-    if(upload)installGlProcedure(provider,"glTexImage2D",upload);
-    const auto subUpload=resolve("glTexSubImage2D",user);
-    if(subUpload)installGlProcedure(provider,"glTexSubImage2D",subUpload);
     return any;
 }
 void discoverCurrentEgl(unsigned provider,void *display,void *draw,void *read,void *context)noexcept{
@@ -1106,7 +1078,10 @@ void removeContextState(unsigned provider,std::uintptr_t display,std::uintptr_t 
     auto &h=hooks();std::lock_guard<std::mutex> lock(h.renderMutex);DeferredCopyAuditPublication publication;drainResources();
     h.provenance.forget({provider,display,context});const auto it=h.contexts.find({provider,display,context});
     if(it==h.contexts.end())return;
-    Runtime::instance().releasePresentation(it->second->renderer,reinterpret_cast<std::uintptr_t>(it->second.get()));h.contexts.erase(it);
+    Runtime::instance().releasePresentation(it->second->renderer,reinterpret_cast<std::uintptr_t>(it->second.get()));
+    const auto &degrader=graphicsDegraderModule();
+    if(it->second->graphicsDegrader&&degrader.ready)degrader.destroy(it->second->graphicsDegrader);
+    h.contexts.erase(it);
 }
 BOOL WINAPI removeWgl(HGLRC context){
     auto &h=hooks();h.wglDispatchRevision.fetch_add(1);

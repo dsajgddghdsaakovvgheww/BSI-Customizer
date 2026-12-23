@@ -86,7 +86,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Qt $version shader/package/recovery/DirectX tests failed" }
         $out = Join-Path $OutputDirectory "qt-$version"
         New-Item -ItemType Directory -Path $out | Out-Null
-        foreach ($name in @('BSIShaders.dll', 'qmldir')) {
+        foreach ($name in @('BSIShaders.dll', 'GraphicsDegrader.dll', 'qmldir')) {
             Copy-Item -LiteralPath (Join-Path $build "module/BSIShaders/$name") -Destination (Join-Path $out $name)
         }
         Write-Host "Verified regular shader payload: Qt $version build baseline / public-v1 / x64 / release / MSVC"

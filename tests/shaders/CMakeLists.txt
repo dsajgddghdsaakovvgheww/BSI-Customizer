@@ -116,7 +116,8 @@ if(WIN32)
 endif()
 add_test(NAME shader-texture-quality-policy COMMAND shader-texture-quality-test)
 add_executable(shader-gl-texture-safety-test gl_texture_override_test.cpp
-    "${shader_dir}/GlTextureOverride.cpp" "${shader_dir}/GlPipeline.cpp")
+    "${shader_dir}/GlTextureOverride.cpp" "${shader_dir}/GlPipeline.cpp"
+    "${shader_dir}/GraphicsDegrader.cpp")
 target_include_directories(shader-gl-texture-safety-test PRIVATE "${shader_dir}")
 add_test(NAME shader-gl-texture-safety COMMAND shader-gl-texture-safety-test)
 find_package(Threads REQUIRED)
@@ -156,9 +157,9 @@ if(BSI_TEST_VULKAN)
     add_test(NAME shader-vulkan-pixels COMMAND shader-vulkan-pixels-test)
 endif()
 if(WIN32)
-    # These integration fixtures assert the superseded draw-time private-sampler
-    # path. Potato now runs at eligible uploads, so keep these executables buildable
-    # for optional legacy investigation but do not register stale draw-effect checks.
+    # These integration fixtures assert the superseded private-sampler path.
+    # Keep them buildable for optional legacy investigation but do not present
+    # them as in-player validation of the potato.zip LOD profile.
     option(BSI_TEST_LEGACY_TEXTURE_DRAW_HOOKS "Run superseded draw-time sampler integration tests" OFF)
     add_executable(shader-d3d-pixels-test d3d_pixels_test.cpp "${shader_dir}/D3d11Pipeline.cpp" "${shader_dir}/D3d12Pipeline.cpp")
     target_include_directories(shader-d3d-pixels-test PRIVATE "${shader_dir}")

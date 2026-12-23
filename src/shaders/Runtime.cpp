@@ -22,7 +22,6 @@ void Runtime::resetTextureEvidence(){
     state.textureTransferCalls=state.textureTransferInputs=0;
     state.textureDeferredCopies=state.textureDeferredInputs=0;state.textureDeferredAudit={};
     state.textureHookDrawCalls=state.textureHookTransferCalls=state.textureHookImageCopyCalls=state.textureHookNativeImageCalls=0;
-    state.textureUploadCalls=state.textureUploadsResampled=0;
     state.textureTransferAudit={};
     state.textureLastBypass.clear();state.textureProducerStatus.clear();
 }
@@ -36,7 +35,7 @@ void Runtime::setWindow(std::uintptr_t window){
     host=window;presentationObject=0;presentationWindow=0;
     state.observed=false;state.active=false;state.deviceReady=false;state.renderer=Renderer::Unknown;
     resetTextureEvidence();
-    if(currentTexture.active())state.textureStatus="The native player surface changed; waiting for eligible mip sampling on its selected game drawable.";
+    if(currentTexture.active())state.textureStatus="The native player surface changed; waiting for the potato.zip desktop OpenGL LOD profile on its selected game drawable.";
     state.status=window?"Waiting for the identified player's game presentation surface.":"The native player surface is not available; no effects are active.";
 }
 void Runtime::stop(){stopPresentationHooks();}
@@ -61,7 +60,7 @@ void Runtime::configureRenderer(RendererFamily configured){
     state.configured=configured;state.requested=RendererFamily::Automatic;presentationObject=0;presentationWindow=0;
     state.renderer=Renderer::Unknown;state.observed=false;state.active=false;state.deviceReady=false;
     resetTextureEvidence();
-    if(currentTexture.active())state.textureStatus="Automatically waiting for eligible mip sampling on the selected game drawable; a graphics setting is not proof of texture reduction.";
+    if(currentTexture.active())state.textureStatus="Automatically waiting for the potato.zip desktop OpenGL LOD profile on the selected game drawable.";
     state.status="Automatically detecting the owned game's actual host presentation API. The emulator graphics setting is only a hint.";
 }
 bool Runtime::accepts(Renderer observed){
@@ -91,8 +90,8 @@ bool Runtime::claimPresentation(Renderer renderer,std::uintptr_t object,std::uin
     presentationObject=object;presentationWindow=window;state.renderer=renderer;
     state.observed=true;state.deviceReady=false;state.active=false;resetTextureEvidence();
     if(currentTexture.active())state.textureStatus=family(renderer)!=RendererFamily::OpenGL
-        ?"Potato graphic is not implemented for the observed DirectX/Vulkan texture-binding path. Original textures are retained; presentation shaders remain independent."
-        :"Owned GL/GLES presentation identified. Waiting for eligible mip-color samplers; a compositor frame alone does not prove texture reduction.";
+        ?"The potato.zip graphics profile is not implemented for the observed DirectX/Vulkan texture path. Original state is retained; presentation shaders remain independent."
+        :"Owned OpenGL presentation identified. Waiting for the potato.zip draw-time LOD profile; GLES is left native.";
     return true;
 }
 bool Runtime::isPresentation(Renderer renderer,std::uintptr_t object,std::uintptr_t window){
@@ -115,11 +114,11 @@ void Runtime::setTexture(const TextureConfiguration &settings){
     if(currentTexture.enabled==settings.enabled&&currentTexture.externalOverridesReviewed==settings.externalOverridesReviewed
        &&currentTexture.drawPolicy==settings.drawPolicy&&currentTexture.strength==settings.strength)return;
     currentTexture=settings;state.texturePolicy=settings.drawPolicy;resetTextureEvidence();
-    state.textureStatus=!settings.enabled?"Potato graphic is off; original texture uploads are retained.":
-        !settings.strength?"Potato opacity is 0%; original uploads pass through unchanged.":
+    state.textureStatus=!settings.enabled?"Potato graphics is Off; original texture and sampler state is retained.":
+        !settings.strength?"Potato strength is 0%; original texture and sampler state is retained.":
         state.observed&&family(state.renderer)!=RendererFamily::OpenGL?
-        "Potato upload resampling is supported only on the observed OpenGL/GLES path; DirectX/Vulkan uploads remain untouched. Frame shaders are independent.":
-        "Potato graphic saved. Waiting for an eligible opaque RGB/RGBA OpenGL/GLES texture upload; unsupported uploads remain unchanged.";
+        "The potato.zip OpenGL LOD profile applies only to the observed desktop OpenGL path; DirectX/Vulkan and GLES remain untouched.":
+        "Potato graphics saved. Waiting for an eligible owned desktop OpenGL draw; its original LOD and compatibility state will be restored after each draw.";
 }
 TextureConfiguration Runtime::texture(){std::lock_guard<std::mutex> lock(mutex);return currentTexture;}
 TextureRoute Runtime::textureRoute(){
@@ -137,7 +136,6 @@ bool Runtime::textureHookEntry(TextureHookKind kind,std::uint64_t *revision){
         case TextureHookKind::ColorTransfer:++state.textureHookTransferCalls;break;
         case TextureHookKind::NamedImageCopy:++state.textureHookTransferCalls;++state.textureHookImageCopyCalls;break;
         case TextureHookKind::NativeImageBinding:++state.textureHookTransferCalls;++state.textureHookNativeImageCalls;break;
-        case TextureHookKind::TextureUpload:break;
         }
     }
     return true;
@@ -147,17 +145,6 @@ void Runtime::textureTransferAuditReport(const GlTransferAttempt &attempt){
     if(!attempt.revision||attempt.revision!=textureRevision||!currentTexture.active()
        ||!state.observed||family(state.renderer)!=RendererFamily::OpenGL)return;
     state.textureTransferAudit.note(attempt);
-}
-void Runtime::textureUploadReport(bool resampled,std::uint64_t revision){
-    std::lock_guard<std::mutex> lock(mutex);
-    if(!revision||revision!=textureRevision||!currentTexture.active())return;
-    ++state.textureUploadCalls;
-    if(resampled){
-        ++state.textureUploadsResampled;
-        state.textureStatus="ENIGMA-style Potato resampling was forwarded for eligible opaque GL/GLES texture uploads; existing textures are not retroactively changed.";
-    }else if(!state.textureUploadsResampled){
-        state.textureStatus="Texture-upload hook entries were observed, but none has yet qualified for resampling; unsupported or non-game contexts remain native.";
-    }
 }
 void Runtime::textureConsumerReport(unsigned inputs,std::uint64_t revision){
 

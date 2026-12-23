@@ -99,7 +99,7 @@ QVariantMap apply(const QString &exePath, const QString &bundleId, const QString
     for (const auto &entry : bundle.entries) if (entry.id == bundleId) {
         if (entry.packageSha256 != packageSha256) return failure(QStringLiteral("The selected bundled package changed; inspect again."));
         return response(ShaderInstall::apply(exePath, entry.payload, exeSha256, packageSha256, true, reviewSha256),
-            QStringLiteral("Installed the regular BSIShaders.dll module and native Settings → Shaders controls. No system proxy or runtime replacement was used. Launch the player, enable a preset and verify the actual game image/API before treating it as working."));
+            QStringLiteral("Installed the regular BSIShaders.dll module, its separate GraphicsDegrader.dll companion and native Settings → Shaders controls. The degrader is loaded by the shader module through a pinned local C ABI; no system proxy or runtime replacement was used. Launch the player and verify shader effects and graphics degradation independently in the actual game/API."));
     }
     return failure(QStringLiteral("Only a reviewed, compiled-in shader package can be installed."));
 }

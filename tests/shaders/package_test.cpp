@@ -34,11 +34,14 @@ QByteArray read(const QString &path)
 void actual(const QString &moduleDir, const QString &runtimeDir)
 {
     const QDir module(moduleDir), bin(runtimeDir);
-    ShaderPackage::Payload p{read(module.filePath(QStringLiteral("BSIShaders.dll"))), read(module.filePath(QStringLiteral("qmldir")))};
+    ShaderPackage::Payload p{read(module.filePath(QStringLiteral("BSIShaders.dll"))), read(module.filePath(QStringLiteral("qmldir"))),
+                             read(module.filePath(QStringLiteral("GraphicsDegrader.dll")))};
     auto dependencies = ShaderPackage::dependencies(p.dll, true);
     require(dependencies.ok, QStringLiteral("Actual plugin imports: ") + dependencies.error);
+    auto degraderDependencies = ShaderPackage::dependencies(p.graphicsDegraderDll, true);
+    require(degraderDependencies.ok, QStringLiteral("Actual GraphicsDegrader imports: ") + degraderDependencies.error);
     QMap<QString, QByteArray> providers;
-    QStringList pending = dependencies.modules;
+    QStringList pending = dependencies.modules + degraderDependencies.modules;
     // VC dependencies may be in System32 rather than Qt/bin. Do not change or
     // redistribute them, and never resolve other modules from PATH/the cwd.
     const QDir system(qEnvironmentVariable("SystemRoot") + QStringLiteral("/System32"));

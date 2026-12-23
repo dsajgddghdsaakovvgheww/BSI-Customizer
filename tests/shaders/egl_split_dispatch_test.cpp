@@ -114,7 +114,7 @@ struct Fixture {
         fn<void(*)(unsigned,unsigned,unsigned)>(backend,"bsiFixtureDraw")(0,0,4);
         require(count("bsiFixtureDrawCalls")==before+1&&count("bsiFixtureArgumentsIntact"),"exact GL original and arguments once");
         require(count("bsiFixtureLastPrivateBindings")==0&&count("bsiFixturePrivateDraws")==privateBefore,
-                "upload-time mode leaves draw-time sampler bindings untouched");
+                "desktop LOD profile never installs private sampler bindings");
         require(count("bsiFixtureBindingsRestored")&&!count("bsiFixtureInvalidGl"),"draw hook preserves bindings without invalid GL queries");
     }
 };
@@ -153,7 +153,7 @@ int main(int argc,char **argv){
             a.current(target,scene);a.resource(1);a.draw(0);a.nativeTarget(50);
         };
         consume();a.current(offscreen,shared);a.resource(2);a.draw(2);
-        require(!runtime.metrics().textureDraws,"queried context lifecycle never substitutes draw-time samplers");
+        require(!runtime.metrics().textureDraws,"GLES queried contexts remain native under the desktop-OpenGL-only Potato profile");
         a.current(offscreen,isolated);a.resource(2);a.draw(0);require(!runtime.metrics().textureDraws,"isolated context draws remain native");
         consume();a.bind(offscreen,true);a.current(offscreen,isolated);a.resource(4);a.draw(0);
         require(!runtime.metrics().textureTransferCalls&&!runtime.metrics().textureProducerDraws,"failed queried native binding publishes no image/resource proof");
@@ -174,7 +174,7 @@ int main(int argc,char **argv){
         std::puts("PASS: queried split EGL typed sharing/pbuffer/image binding, exact native arguments/results/incoming+outgoing LastError, once-only publication, isolated namespaces, protected/failure/TTL/retirement/LINEAR/Off controls");return 0;
     }
     a.resource(1);a.draw(0);require(!runtime.metrics().textureDraws,"legal one-level LINEAR compositor remains native");
-    a.resource(4);a.draw(2);require(!runtime.metrics().textureDraws,"eligible draws keep their original samplers; upload processing is separate");
+    a.resource(4);a.draw(2);require(!runtime.metrics().textureDraws,"GLES draws stay native; the potato.zip LOD profile is desktop OpenGL only");
     if(mode=="capacity"){
         std::set<void*> targets;
         // BOTH providers' normal bodies already occupy the global typed pool.
@@ -206,7 +206,7 @@ int main(int argc,char **argv){
     require(b.count("bsiFixtureGlQueries")==queries&&!runtime.metrics().textureDraws,"second provider stays outside the owned route and no draw sampler is replaced");
     a.current(target,scene);runtime.setTexture({false,true,TextureDrawPolicy::OwnedMipCompatibility});a.resource(4);a.draw(0);
     require(!runtime.metrics().textureDraws&&!runtime.metrics().textureInspected,"Off clears evidence and leaves all samplers native");
-    runtime.setTexture({true,true,TextureDrawPolicy::OwnedMipCompatibility});a.resource(4);a.draw(2);require(!runtime.metrics().textureDraws,"re-enable retains upload-time mode without draw-time sampler substitution");
+    runtime.setTexture({true,true,TextureDrawPolicy::OwnedMipCompatibility});a.resource(4);a.draw(2);require(!runtime.metrics().textureDraws,"re-enable retains desktop-only Potato; this GLES fixture remains native");
     a.remove(target);require(!runtime.metrics().observed,"surface retirement releases selected source in every dispatch mode");
     // Both platform attribute widths use their own exact typed native original.
     for(unsigned family:{1u,2u}){

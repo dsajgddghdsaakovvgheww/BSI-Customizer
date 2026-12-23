@@ -33,3 +33,19 @@ foreach(kind control dinput version)
         target_link_libraries(potato-probe-${kind} PRIVATE "${lib}")
     endif()
 endforeach()
+
+# Build the actual production companion implementation, not a mock. The
+# paired WGL fixture loads this DLL beside its disposable test host and invokes
+# its C ABI on the fixture-owned mip chain; it is never installed or proxied.
+add_library(GraphicsDegraderTest SHARED
+    ../../src/shaders/GraphicsDegrader.cpp
+    ../../src/shaders/GlTextureOverride.cpp
+    ../../src/shaders/GlPipeline.cpp
+    ../../src/shaders/GraphicsDegraderApi.h
+    ../../src/shaders/GlTextureOverride.h
+    ../../src/shaders/GlPipeline.h)
+target_include_directories(GraphicsDegraderTest PRIVATE ../../src/shaders ../../src/third_party/vulkan/include)
+target_compile_definitions(GraphicsDegraderTest PRIVATE BSI_GRAPHICS_DEGRADER_BUILD=1 WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(GraphicsDegraderTest PRIVATE /W4 /WX /utf-8)
+target_link_libraries(GraphicsDegraderTest PRIVATE opengl32 gdi32 user32)
+set_target_properties(GraphicsDegraderTest PROPERTIES OUTPUT_NAME GraphicsDegrader PREFIX "")

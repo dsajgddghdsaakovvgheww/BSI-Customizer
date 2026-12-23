@@ -27,8 +27,8 @@ if(WIN32 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
 endif()
 add_library(BSIShaders MODULE ShaderPlugin.cpp ShaderBridge.cpp ShaderBridge.h
     ShaderPreferences.cpp ShaderPreferences.h NativeDisplayBinding.cpp NativeDisplayBinding.h PotatoResolution.h Runtime.cpp
-    Runtime.h RendererCapabilities.h Parameters.h ShaderSources.h GlPipeline.cpp GlPipeline.h
-    GlTextureOverride.cpp GlTextureOverride.h GlTextureProvenance.h GlProducerRoute.h GlColorTransfer.h WglPbufferRegistry.h GlDrawCalls.h GlDrawScope.h TextureQuality.h TextureUploadResampler.h GlTextureQuality.h
+    Runtime.h RendererCapabilities.h Parameters.h ShaderSources.h PotatoControlProtocol.h GlPipeline.cpp GlPipeline.h
+    GlTextureOverride.cpp GlTextureOverride.h GlTextureProvenance.h GlProducerRoute.h GlColorTransfer.h WglPbufferRegistry.h GlDrawCalls.h GlDrawScope.h TextureQuality.h GlTextureQuality.h
     VulkanPipeline.cpp VulkanPipeline.h VulkanSpirv.h PresentationHooks.cpp EglDispatchScope.h GlTransferAudit.h shaders.qrc)
 target_include_directories(BSIShaders PRIVATE ../third_party/vulkan/include)
 target_link_libraries(BSIShaders PRIVATE Qt${QT_VERSION_MAJOR}::Core Qt${QT_VERSION_MAJOR}::Gui Qt${QT_VERSION_MAJOR}::Qml)
@@ -58,13 +58,19 @@ if(NOT BSI_SHADERS_EXPECT_QT_VERSION STREQUAL "")
     target_compile_definitions(BSIShaders PRIVATE BSI_SHADERS_EXPECT_QT_VERSION=${BSI_SHADERS_EXPECT_QT_VERSION})
 endif()
 if(WIN32)
+    add_library(GraphicsDegrader SHARED GraphicsDegrader.cpp GraphicsDegraderApi.h
+        GlTextureOverride.cpp GlTextureOverride.h GlPipeline.cpp GlPipeline.h
+        TextureQuality.h GlTextureQuality.h GlTextureProvenance.h GlTransferAudit.h)
+    target_include_directories(GraphicsDegrader PRIVATE ../third_party/vulkan/include)
+    target_compile_definitions(GraphicsDegrader PRIVATE BSI_GRAPHICS_DEGRADER_BUILD=1
+        WIN32_LEAN_AND_MEAN NOMINMAX)
     target_sources(BSIShaders PRIVATE D3d11Pipeline.cpp D3d11Pipeline.h D3d12Pipeline.cpp D3d12Pipeline.h HlslSources.h
-        DxgiHooks.cpp VulkanHooks.cpp PresentationHooks.h
+        DxgiHooks.cpp VulkanHooks.cpp PresentationHooks.h GraphicsDegraderApi.h InjectedBootstrap.cpp
         ../third_party/minhook/src/buffer.c ../third_party/minhook/src/hook.c
         ../third_party/minhook/src/trampoline.c ../third_party/minhook/src/hde/hde64.c)
     target_include_directories(BSIShaders PRIVATE ../third_party/minhook/include)
     target_link_libraries(BSIShaders PRIVATE user32 gdi32 psapi)
-    target_compile_definitions(BSIShaders PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_definitions(BSIShaders PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX BSI_GRAPHICS_DEGRADER_EXTERNAL=1)
     if(MSVC)
         # VS 2022's newer constexpr std::mutex initialization crashes inside
         # the older MSVCP140.dll bundled with Qt 5/player installations. Use
@@ -77,15 +83,26 @@ set(module_dir "${CMAKE_CURRENT_BINARY_DIR}/module/BSIShaders")
 set_target_properties(BSIShaders PROPERTIES OUTPUT_NAME BSIShaders
     LIBRARY_OUTPUT_DIRECTORY "${module_dir}" RUNTIME_OUTPUT_DIRECTORY "${module_dir}")
 if(WIN32)
+    set_target_properties(GraphicsDegrader PROPERTIES OUTPUT_NAME GraphicsDegrader PREFIX ""
+        LIBRARY_OUTPUT_DIRECTORY "${module_dir}" RUNTIME_OUTPUT_DIRECTORY "${module_dir}")
+endif()
+if(WIN32)
     set_target_properties(BSIShaders PROPERTIES PREFIX "")
 endif()
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
     set_target_properties(BSIShaders PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} "${module_dir}"
         RUNTIME_OUTPUT_DIRECTORY_${config} "${module_dir}")
+    if(WIN32)
+        set_target_properties(GraphicsDegrader PROPERTIES LIBRARY_OUTPUT_DIRECTORY_${config} "${module_dir}"
+            RUNTIME_OUTPUT_DIRECTORY_${config} "${module_dir}")
+    endif()
 endforeach()
 file(MAKE_DIRECTORY "${module_dir}")
 configure_file(qmldir "${module_dir}/qmldir" COPYONLY)
 install(TARGETS BSIShaders LIBRARY DESTINATION BSIShaders RUNTIME DESTINATION BSIShaders)
+if(WIN32)
+    install(TARGETS GraphicsDegrader LIBRARY DESTINATION BSIShaders RUNTIME DESTINATION BSIShaders)
+endif()
 install(FILES qmldir DESTINATION BSIShaders)
 option(BSI_SHADERS_BUILD_TESTS "Build isolated shader pipeline tests" OFF)
 if(BSI_SHADERS_BUILD_TESTS)

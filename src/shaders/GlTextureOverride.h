@@ -39,9 +39,6 @@ public:
     GlTextureOverride(const GlTextureOverride &) = delete;
     GlTextureOverride &operator=(const GlTextureOverride &) = delete;
     bool initialize(ResolveGl resolve,void *user,std::string *error,bool externalProtectionPossible=false);
-    // Lightweight ENIGMA-style upload path. It needs only the current GL
-    // context's format/unpack queries, not the private-sampler API/version gate.
-    bool initializeUpload(ResolveGl resolve,void *user,std::string *error,bool externalProtectionPossible=false);
     // Read-only dependency capture, including single-level compositor inputs.
     // No sampler replacement, texture binding, pixel readback or GL error read.
     // Restores ACTIVE_TEXTURE on every path; caller still proves the route.
@@ -67,12 +64,14 @@ public:
     // then require the SAME binding and a defined unprotected normalized color
     // image after native SUCCESS. No binding, parameter, pixel or error change.
     bool textureBinding(GlTextureBinding *out,bool requireColorImage=false);
-    // Prepare an ENIGMA-style CPU resampled upload only for ordinary 2D client
-    // memory with an opaque source image and default row/skip state. The returned
-    // vector is temporary input to the original upload call; unsupported layouts,
-    // PBOs, protected images and translucent data are passed through unchanged.
-    bool resampleUpload(unsigned target,int level,int width,int height,unsigned format,unsigned type,
-                        const void *pixels,int opacity,std::vector<unsigned char> *output);
+    // Potato.zip's core effect: apply GL_TEXTURE_LOD_BIAS and GL_TEXTURE_MIN_LOD
+    // to the currently bound 2D/3D/cube textures and sampler objects, capped at
+    // eight texture units. Unlike the reference DLL's permanent mutation, this
+    // BSI integration snapshots and restores every changed value around one draw
+    // so Off/strength changes take effect immediately and the game state survives.
+#ifndef BSI_GRAPHICS_DEGRADER_EXTERNAL
+    unsigned beginPotatoLod(int strength);
+#endif
     // Returns the number of bindings temporarily replaced for this draw.
     // Call end() AFTER the original draw; begin() already restores ACTIVE_TEXTURE
     // and rolls back every binding before propagating an inspection exception.

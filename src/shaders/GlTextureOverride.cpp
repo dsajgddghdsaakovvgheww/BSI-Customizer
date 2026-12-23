@@ -1,6 +1,5 @@
 #include "GlTextureOverride.h"
 #include "TextureReduction.h"
-#include "TextureUploadResampler.h"
 #include "GlTextureQuality.h"
 #include <algorithm>
 #include <array>
@@ -55,6 +54,9 @@ struct GlTextureOverride::Impl {
     GL_FUNCTION(void,GetFloatv,(U,F*))
     GL_FUNCTION(void,GetBooleanv,(U,B*))
     GL_FUNCTION(B,IsEnabled,(U))
+    GL_FUNCTION(void,Enable,(U))
+    GL_FUNCTION(void,Disable,(U))
+    GL_FUNCTION(void,Hint,(U,U))
     GL_FUNCTION(void,ActiveTexture,(U))
     GL_FUNCTION(void,GetProgramiv,(U,U,I*))
     GL_FUNCTION(void,GetActiveUniform,(U,U,I,I*,I*,U*,char*))
@@ -63,6 +65,8 @@ struct GlTextureOverride::Impl {
     GL_FUNCTION(void,GetTexLevelParameteriv,(U,I,U,I*))
     GL_FUNCTION(void,GetTexParameteriv,(U,U,I*))
     GL_FUNCTION(void,GetTexParameterfv,(U,U,F*))
+    GL_FUNCTION(void,TexParameterf,(U,U,F))
+    GL_FUNCTION(void,BindTexture,(U,U))
     GL_FUNCTION(void,GetSamplerParameteriv,(U,U,I*))
     GL_FUNCTION(void,GetSamplerParameterfv,(U,U,F*))
     GL_FUNCTION(void,GetFramebufferAttachmentParameteriv,(U,U,U,I*))
@@ -80,8 +84,7 @@ struct GlTextureOverride::Impl {
     GL_FUNCTION(void,BindSampler,(U,U))
     GL_FUNCTION(void,GenerateMipmap,(U))
 #undef GL_FUNCTION
-    bool ready=false,uploadReady=false,es=false,anisotropic=false,srgbDecode=false,minmax=false,protectedTextures=false;
-    bool protectedContext=false,unpackBufferSupported=false,unpackRowsSupported=false,unpackImagesSupported=false;
+    bool ready=false,es=false,anisotropic=false,srgbDecode=false,minmax=false,protectedTextures=false;
     // Chain generation. generateAvailable is qualified from the API version or
     // the FBO extension below; it is never inferred from a resolver pointer,
     // because a resolver may return a stub for a symbol that does not exist.
@@ -119,6 +122,18 @@ struct GlTextureOverride::Impl {
     void clearCache(){for(const auto &entry:cache)DeleteSamplers(1,&entry.second);cache.clear();generatedTextures.clear();}
     struct Binding {U unit,original;};
     std::vector<Binding> changed;
+#ifndef BSI_GRAPHICS_DEGRADER_EXTERNAL
+    struct PotatoTextureState {U unit,target,binding,texture;F bias,minimum;};
+    struct PotatoSamplerState {U sampler;F bias,minimum;};
+    std::array<PotatoTextureState,24> potatoTextures{};
+    std::array<PotatoSamplerState,8> potatoSamplers{};
+    struct PotatoEnableState {U capability;bool enabled;};
+    struct PotatoHintState {U target;I mode;};
+    std::array<PotatoEnableState,5> potatoEnables{};
+    std::array<PotatoHintState,5> potatoHints{};
+    std::size_t potatoTextureCount=0,potatoSamplerCount=0,potatoEnableCount=0,potatoHintCount=0;
+    bool potatoLodActive=false,potatoProfileActive=false;
+#endif
     bool extension(const char *needle){
         for(I i=0;i<extensionCount;++i){const auto *text=GetStringi(0x1f03,U(i));if(text&&std::strcmp(reinterpret_cast<const char*>(text),needle)==0)return true;}
         return false;
@@ -150,6 +165,32 @@ struct GlTextureOverride::Impl {
         for(const auto &binding:changed)BindSampler(binding.unit,binding.original);
         changed.clear();
     }
+#ifndef BSI_GRAPHICS_DEGRADER_EXTERNAL
+    void restorePotatoLod()noexcept{
+        if(!potatoLodActive)return;
+        I active=0;GetIntegerv(0x84e0,&active);
+        for(std::size_t i=0;i<potatoTextureCount;++i){
+            const auto &state=potatoTextures[i];ActiveTexture(texture0+state.unit);
+            I current=0;GetIntegerv(state.binding,&current);
+            if(U(current)!=state.texture){BindTexture(state.target,state.texture);}
+            TexParameterf(state.target,0x8501,state.bias);
+            TexParameterf(state.target,0x813a,state.minimum);
+            if(U(current)!=state.texture)BindTexture(state.target,U(current));
+        }
+        for(std::size_t i=0;i<potatoSamplerCount;++i){
+            const auto &state=potatoSamplers[i];
+            SamplerParameterf(state.sampler,0x8501,state.bias);
+            SamplerParameterf(state.sampler,0x813a,state.minimum);
+        }
+        for(std::size_t i=0;i<potatoEnableCount;++i){
+            const auto &state=potatoEnables[i];if(state.enabled)Enable(state.capability);else Disable(state.capability);
+        }
+        for(std::size_t i=0;i<potatoHintCount;++i){const auto &state=potatoHints[i];Hint(state.target,U(state.mode));}
+        ActiveTexture(U(active));
+        potatoTextureCount=potatoSamplerCount=potatoEnableCount=potatoHintCount=0;
+        potatoLodActive=potatoProfileActive=false;
+    }
+#endif
     void integer(U sampler,U key,I *out){if(sampler)GetSamplerParameteriv(sampler,key,out);else GetTexParameteriv(texture2d,key,out);}
     void floating(U sampler,U key,F *out){if(sampler)GetSamplerParameterfv(sampler,key,out);else GetTexParameterfv(texture2d,key,out);}
     Sampler readSampler(U sampler){
@@ -280,68 +321,15 @@ struct GlTextureOverride::Impl {
 };
 GlTextureOverride::GlTextureOverride():impl(std::make_unique<Impl>()){}
 GlTextureOverride::~GlTextureOverride()=default;
-bool GlTextureOverride::initializeUpload(ResolveGl resolve,void *user,std::string *error,bool externalProtectionPossible){
-    auto &g=*impl;if(g.uploadReady)return true;
-    const auto fail=[&](const char *message){if(error)*error=message;return false;};
-    if(!resolve)return fail("Texture upload resampling needs a current GL context.");
-    g.GetString=reinterpret_cast<Impl::GetStringType>(resolve("glGetString",user));
-    g.GetIntegerv=reinterpret_cast<Impl::GetIntegervType>(resolve("glGetIntegerv",user));
-    g.GetTexParameteriv=reinterpret_cast<Impl::GetTexParameterivType>(resolve("glGetTexParameteriv",user));
-    if(!g.GetString||!g.GetIntegerv||!g.GetTexParameteriv)
-        return fail("Texture upload resampling is missing required GL state queries.");
-    const auto *raw=g.GetString(0x1f02);if(!raw)return fail("GL version could not be identified for texture uploads.");
-    const std::string version(reinterpret_cast<const char*>(raw));
-    g.es=version.find("OpenGL ES")!=std::string::npos;
-    int major=0,minor=0;const auto first=version.find_first_of("0123456789");
-    if(first==std::string::npos||std::sscanf(version.c_str()+first,"%d.%d",&major,&minor)!=2||major<1)
-        return fail("GL upload version could not be qualified.");
-    g.GetStringi=reinterpret_cast<Impl::GetStringiType>(resolve("glGetStringi",user));
-    const bool indexed=major>=3&&g.GetStringi;
-    const auto hasExtension=[&](const char *name){
-        if(major>=3&&!indexed)return false; // never query legacy GL_EXTENSIONS in a core context
-        if(indexed){
-            g.GetIntegerv(0x821d,&g.extensionCount);
-            if(g.extensionCount<0||g.extensionCount>4096)return false;
-            for(I i=0;i<g.extensionCount;++i){const auto *value=g.GetStringi(0x1f03,U(i));
-                if(!value)return false;
-                if(std::strcmp(reinterpret_cast<const char*>(value),name)==0)return true;
-            }
-            return false;
-        }
-        const auto *list=g.GetString(0x1f03);
-        if(!list)return false;
-        const std::string extensions(reinterpret_cast<const char*>(list));
-        const std::string token(name);std::size_t at=0;
-        while((at=extensions.find(token,at))!=std::string::npos){
-            const bool left=at==0||extensions[at-1]==' ';
-            const auto end=at+token.size();const bool right=end==extensions.size()||extensions[end]==' ';
-            if(left&&right)return true;
-            at=end;
-        }
-        return false;
-    };
-    g.protectedTextures=hasExtension("GL_EXT_protected_textures");
-    // The caller has already proved the current EGL context/surface unprotected.
-    // If GL exposes protected texture objects, inspect the context and bound
-    // object too; otherwise this API has no texture-level protection facility.
-    if(g.protectedTextures&&major>=3){I flags=0;g.GetIntegerv(0x821e,&flags);g.protectedContext=(flags&0x10)!=0;}
-    (void)externalProtectionPossible;
-    const bool desktopUnpackRows=!g.es&&(major>1||(major==1&&minor>=2)||hasExtension("GL_EXT_unpack_subimage"));
-    g.unpackRowsSupported=desktopUnpackRows||(g.es&&(major>=3||hasExtension("GL_EXT_unpack_subimage")));
-    g.unpackImagesSupported=(!g.es&&(major>1||(major==1&&minor>=2)))||(g.es&&major>=3);
-    g.unpackBufferSupported=(g.es&&major>=3)||(!g.es&&(major>2||(major==2&&minor>=1)
-        ||hasExtension("GL_ARB_pixel_buffer_object")||hasExtension("GL_EXT_pixel_buffer_object")));
-    g.uploadReady=true;return true;
-}
 bool GlTextureOverride::initialize(ResolveGl resolve,void *user,std::string *error,bool externalProtectionPossible){
     auto &g=*impl;
     if(g.ready)return true;
     const auto fail=[&](const char *message){if(error)*error=message;return false;};
     if(!resolve)return fail("Potato needs a current, owned game GL context.");
 #define LOAD(name) g.name=reinterpret_cast<Impl::name##Type>(resolve("gl" #name,user));if(!g.name)return fail("Potato sampler capture is missing gl" #name ". Original textures retained.")
-    LOAD(GetString);LOAD(GetStringi);LOAD(GetIntegerv);LOAD(GetBooleanv);LOAD(IsEnabled);
+    LOAD(GetString);LOAD(GetStringi);LOAD(GetIntegerv);LOAD(GetBooleanv);LOAD(IsEnabled);LOAD(Enable);LOAD(Disable);LOAD(Hint);
     LOAD(ActiveTexture);LOAD(GetProgramiv);LOAD(GetActiveUniform);LOAD(GetUniformLocation);LOAD(GetUniformiv);
-    LOAD(GetTexLevelParameteriv);LOAD(GetTexParameteriv);LOAD(GetTexParameterfv);
+    LOAD(GetTexLevelParameteriv);LOAD(GetTexParameteriv);LOAD(GetTexParameterfv);LOAD(TexParameterf);LOAD(BindTexture);
     LOAD(GetSamplerParameteriv);LOAD(GetSamplerParameterfv);LOAD(GetFramebufferAttachmentParameteriv);
     LOAD(GenSamplers);LOAD(DeleteSamplers);LOAD(SamplerParameteri);LOAD(SamplerParameterf);LOAD(SamplerParameterfv);LOAD(BindSampler);
     // OPTIONAL, and it must be OPTIONAL for the right reason.
@@ -365,8 +353,15 @@ bool GlTextureOverride::initialize(ResolveGl resolve,void *user,std::string *err
     const auto *raw=g.GetString(0x1f02);if(!raw)return fail("GL version could not be identified for Potato.");
     const std::string version(reinterpret_cast<const char*>(raw));g.es=version.find("OpenGL ES")!=std::string::npos;
     int major=0,minor=0;const auto first=version.find_first_of("0123456789");
-    if(first==std::string::npos||std::sscanf(version.c_str()+first,"%d.%d",&major,&minor)!=2
-       ||major<3||(major==3&&minor<(g.es?1:3)))
+    int parsedVersion=0;
+    if(first!=std::string::npos){
+#if defined(_MSC_VER)
+        parsedVersion=::sscanf_s(version.c_str()+first,"%d.%d",&major,&minor);
+#else
+        parsedVersion=std::sscanf(version.c_str()+first,"%d.%d",&major,&minor);
+#endif
+    }
+    if(parsedVersion!=2||major<3||(major==3&&minor<(g.es?1:3)))
         return fail("Potato requires GL 3.3 / GLES 3.1 with queryable texture levels and private sampler objects. This path is left untouched.");
     g.GetIntegerv(0x821d,&g.extensionCount);
     if(g.extensionCount<0||g.extensionCount>4096)return fail("GL extension/protection state could not be qualified; original textures retained.");
@@ -534,39 +529,75 @@ bool GlTextureOverride::textureBinding(GlTextureBinding *out,bool requireColorIm
     }
     *out={U(active-I(texture0)),U(texture)};return true;
 }
-bool GlTextureOverride::resampleUpload(unsigned target,int level,int width,int height,unsigned format,unsigned type,
-                                       const void *pixels,int opacity,std::vector<unsigned char> *output){
-    if(!output)return false;
-    output->clear();auto &g=*impl;
-    if(!g.uploadReady||g.protectedContext||target!=0x0de1||!pixels||type!=0x1401||level<0||level>12
-       ||width<64||height<64||width>2048||height>2048||opacity<1||opacity>100)return false;
-    I boundTexture=0;g.GetIntegerv(0x8069,&boundTexture);if(boundTexture<=0)return false;
-    if(g.protectedTextures){I protectedImage=1;g.GetTexParameteriv(target,0x8bfa,&protectedImage);if(protectedImage)return false;}
-    const int bpp=(format==0x1907||format==0x80e0)?3:(format==0x1908||format==0x80e1)?4:0;
-    if(!bpp)return false;
-    // PBO pointers are offsets, never client memory. Query only when the API
-    // actually supports pixel unpack buffers (older GLES does not).
-    if(g.unpackBufferSupported){I pbo=0;g.GetIntegerv(0x88ef,&pbo);if(pbo)return false;}
-    I rowLength=0,skipRows=0,skipPixels=0,alignment=4,skipImages=0,imageHeight=0;
-    g.GetIntegerv(0x0cf5,&alignment);
-    if(g.unpackRowsSupported){
-        g.GetIntegerv(0x0cf2,&rowLength);g.GetIntegerv(0x0cf3,&skipRows);g.GetIntegerv(0x0cf4,&skipPixels);
+#ifndef BSI_GRAPHICS_DEGRADER_EXTERNAL
+unsigned GlTextureOverride::beginPotatoLod(int strength){
+    auto &g=*impl;g.restorePotatoLod();
+    // Potato.zip is a WGL/desktop-GL effect. GLES does not expose desktop LOD
+    // bias, so never issue those enums on an EGL/GLES context.
+    if(!g.ready||g.es||strength<1||strength>100)return 0;
+    I maximum=0,active=I(texture0);g.GetIntegerv(0x8b4d,&maximum);g.GetIntegerv(0x84e0,&active);
+    if(maximum<1||g.units<1)return 0;
+    const I units=std::min<I>(8,std::min(maximum,g.units));
+    const F lod=3.0f*F(strength)/100.0f;
+    g.potatoTextureCount=g.potatoSamplerCount=g.potatoEnableCount=g.potatoHintCount=0;g.potatoLodActive=true;
+    // Potato.zip also disables five legacy smoothing/fog capabilities and sets
+    // five quality hints to FASTEST. Those enums only exist in a compatibility
+    // profile; preserve their exact prior state and never send them to core GL.
+    I profile=0;g.GetIntegerv(0x9126,&profile); // GL_CONTEXT_PROFILE_MASK (GL 3.2+)
+    if(profile&0x2){
+        constexpr U capabilities[5]={0x0b60,0x0b10,0x0b41,0x0b24,0x0b20};
+        constexpr U hints[5]={0x0c54,0x0c50,0x0c51,0x84ef,0x8b8b};
+        for(const U capability:capabilities){
+            const auto i=g.potatoEnableCount++;g.potatoEnables[i]={capability,g.IsEnabled(capability)!=0};g.Disable(capability);
+        }
+        for(const U target:hints){
+            I previous=0;g.GetIntegerv(target,&previous);
+            const auto i=g.potatoHintCount++;g.potatoHints[i]={target,previous};g.Hint(target,0x1101);
+        }
+        g.potatoProfileActive=true;
     }
-    if(g.unpackImagesSupported){g.GetIntegerv(0x806d,&skipImages);g.GetIntegerv(0x806e,&imageHeight);}
-    if(rowLength||skipRows||skipPixels||skipImages||imageHeight
-       ||(alignment!=1&&alignment!=2&&alignment!=4&&alignment!=8))return false;
-    if(!g.es){I swapBytes=0,lsbFirst=0;g.GetIntegerv(0x0cf0,&swapBytes);g.GetIntegerv(0x0cf1,&lsbFirst);
-        if(swapBytes||lsbFirst)return false;}
-    const int rowStride=(width*bpp+alignment-1)&~(alignment-1);
-    // Avoid changing transparent/UI images by checking the actual incoming
-    // client bytes; do not infer alpha from stale destination texture contents.
-    if(bpp==4){
-        const auto *bytes=static_cast<const unsigned char*>(pixels);
-        for(int y=0;y<height;++y){const auto *row=bytes+std::size_t(y)*std::size_t(rowStride);
-            for(int x=0;x<width;++x)if(row[std::size_t(x)*4+3]!=255)return false;}
-    }
-    return resampleTextureUpload(static_cast<const std::uint8_t*>(pixels),width,height,bpp,rowStride,opacity,output);
+    constexpr U targets[3]={0x0de1,0x806f,0x8513};
+    constexpr U bindings[3]={0x8069,0x806a,0x8514};
+    try{
+        for(I unit=0;unit<units;++unit){
+            g.ActiveTexture(texture0+U(unit));
+            for(std::size_t kind=0;kind<3;++kind){
+                I texture=0;g.GetIntegerv(bindings[kind],&texture);
+                if(texture<=0)continue;
+                bool known=false;
+                for(std::size_t i=0;i<g.potatoTextureCount;++i)
+                    if(g.potatoTextures[i].target==targets[kind]&&g.potatoTextures[i].texture==U(texture)){known=true;break;}
+                if(known||g.potatoTextureCount>=g.potatoTextures.size())continue;
+                auto &state=g.potatoTextures[g.potatoTextureCount];state.unit=U(unit);state.target=targets[kind];
+                state.binding=bindings[kind];state.texture=U(texture);
+                g.GetTexParameterfv(state.target,0x8501,&state.bias);
+                g.GetTexParameterfv(state.target,0x813a,&state.minimum);
+                if(!std::isfinite(state.bias)||!std::isfinite(state.minimum))continue;
+                ++g.potatoTextureCount;
+                g.TexParameterf(state.target,0x8501,lod);g.TexParameterf(state.target,0x813a,lod);
+            }
+            I sampler=0;g.GetIntegerv(0x8919,&sampler);
+            if(sampler>0){
+                bool known=false;
+                for(std::size_t i=0;i<g.potatoSamplerCount;++i)if(g.potatoSamplers[i].sampler==U(sampler)){known=true;break;}
+                if(!known&&g.potatoSamplerCount<g.potatoSamplers.size()){
+                    auto &state=g.potatoSamplers[g.potatoSamplerCount];state.sampler=U(sampler);
+                    g.GetSamplerParameterfv(state.sampler,0x8501,&state.bias);
+                    g.GetSamplerParameterfv(state.sampler,0x813a,&state.minimum);
+                    if(std::isfinite(state.bias)&&std::isfinite(state.minimum)){
+                        ++g.potatoSamplerCount;
+                        g.SamplerParameterf(state.sampler,0x8501,lod);g.SamplerParameterf(state.sampler,0x813a,lod);
+                    }
+                }
+            }
+        }
+    }catch(...){g.restorePotatoLod();g.ActiveTexture(U(active));return 0;}
+    g.ActiveTexture(U(active));
+    const auto changed=unsigned(g.potatoTextureCount+g.potatoSamplerCount+(g.potatoProfileActive?1u:0u));
+    if(!changed)g.potatoLodActive=false;
+    return changed;
 }
+#endif
 bool GlTextureOverride::transfer(const GlColorTransfer &call,GlTextureUsage *out,GlTransferDescriptor *failure){
     const auto stage=[&](GlTransferDescriptor value){if(failure)*failure=value;};
     stage(GlTransferDescriptor::NotReady);
@@ -919,11 +950,11 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
         std::snprintf(counts,sizeof(counts)," sampler2D slots=%u; units decoded=%u (no-location=%u, out-of-range=%u, shared=%u, unbound=%u); bound textures=%u; mip chains generated=%u; draw-attachment feedback=%u; ineligible mip/color/protection=%u; sampler-policy refusals=%u; private-sampler failures=%u.",samplers,decodedUnits,skippedNoLocation,skippedUnitRange,skippedSharedUnit,skippedUnboundUnit,bound,generatedCount,feedback,noChain,descriptor,replacementFailure);
         *detail+=counts;
         if(noChain){
-            const auto count=[&](Impl::MipRefusal why){return mipRefusals[static_cast<std::size_t>(why)];};
+            const auto mipRefusalCount=[&](Impl::MipRefusal why){return mipRefusals[static_cast<std::size_t>(why)];};
             const auto &m=firstMipRefusal;char state[768]{};
             std::snprintf(state,sizeof(state)," Mip first blockers: protected=%u; range=%u; dimensions=%u; format=%u; incomplete-required-level=%u; single-level=%u; storage-metadata=%u; base-only-filter=%u (accepted when levels exist). First: %s; base/max=%d/%d; immutable=%d; storage/view-levels=%d/%d; effective-base/max=%d/%d; size=%dx%d; internal-format=0x%x; failed-level=%d; source-min-filter=0x%x. Unqueried range/dimension fields are -1; internal-format=0 means not inspected.",
-                count(Impl::MipRefusal::Protection),count(Impl::MipRefusal::Range),count(Impl::MipRefusal::Dimensions),
-                count(Impl::MipRefusal::Format),count(Impl::MipRefusal::Incomplete),count(Impl::MipRefusal::SingleLevel),count(Impl::MipRefusal::Storage),count(Impl::MipRefusal::BaseOnlyFilter),
+                mipRefusalCount(Impl::MipRefusal::Protection),mipRefusalCount(Impl::MipRefusal::Range),mipRefusalCount(Impl::MipRefusal::Dimensions),
+                mipRefusalCount(Impl::MipRefusal::Format),mipRefusalCount(Impl::MipRefusal::Incomplete),mipRefusalCount(Impl::MipRefusal::SingleLevel),mipRefusalCount(Impl::MipRefusal::Storage),mipRefusalCount(Impl::MipRefusal::BaseOnlyFilter),
                 Impl::mipDiagnostic(m.refusal),m.base,m.last,m.immutable,m.storage,m.view,m.effectiveBase,m.effectiveLast,m.width,m.height,U(m.format),m.failedLevel,U(m.filter));
             *detail+=state;
         }
@@ -933,8 +964,11 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
     return U(g.changed.size());
 }
 void GlTextureOverride::end()noexcept{
-    // begin() restores ACTIVE_TEXTURE, including on an allocation failure.
-    // This changes sampler bindings only, never application texture/program/FBO.
+#ifndef BSI_GRAPHICS_DEGRADER_EXTERNAL
+    // Standalone/degrader build owns the Potato LOD profile; the shader-hook
+    // build delegates that state to GraphicsDegrader.dll.
+    impl->restorePotatoLod();
+#endif
     impl->restoreBindings();
 }
 void GlTextureOverride::release(){

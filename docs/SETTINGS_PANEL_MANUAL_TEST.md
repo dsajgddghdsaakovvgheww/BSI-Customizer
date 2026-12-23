@@ -115,7 +115,7 @@ Compact v2 and bounded verified lossless compression retain the read-only,
 in-memory root/window capacity, repeat and exact decoded-resource removal cycles
 on four untouched player references. Some legacy slots have only 8 bytes left;
 other/edited builds still safely refuse when they do not fit. The strict package
-validator and recoverable EXE+four-file module use complete dependency/ownership
+validator and recoverable EXE+five-file module (including GraphicsDegrader.dll) use complete dependency/ownership
 checks and reviewed EXE/module/runtime fingerprints. Source/transaction tests
 preserve unrelated resources and never replace Qt/VC/system DLLs.
 

@@ -97,6 +97,13 @@ inline QList<Import> qtImports(int major)
         out << Import{QByteArray("Qt") + QByteArray::number(major) + name + ".dll", {QByteArray("?bsi_fixture@@YAXXZ")}, false};
     return out;
 }
+inline QByteArray graphicsDegraderImage()
+{
+    return image(true, {}, {{QByteArray("GraphicsDegraderDescriptor"),
+        QByteArray("data:BSI_GRAPHICS_DEGRADER_V1;ARCH=x64;ABI=msvc;BUILD=release;END;")},
+        {QByteArray("GraphicsDegraderCreate"), {}}, {QByteArray("GraphicsDegraderBegin"), {}},
+        {QByteArray("GraphicsDegraderEnd"), {}}, {QByteArray("GraphicsDegraderDestroy"), {}}});
+}
 inline ShaderPackage::Payload payload(const QString &version = QStringLiteral("6.8.3"), const QList<Import> &extra = {},
                                       bool publicQtApi = false)
 {
@@ -107,7 +114,7 @@ inline ShaderPackage::Payload payload(const QString &version = QStringLiteral("6
         {QByteArray("qt_plugin_instance"), {}},
         {major == 6 && version.section(QLatin1Char('.'), 1, 1).toInt() >= 3
             ? QByteArray("qt_plugin_query_metadata_v2") : QByteArray("qt_plugin_query_metadata"), {}}};
-    return {image(true, qtImports(major) + extra, exports), ShaderPackage::moduleDefinition()};
+    return {image(true, qtImports(major) + extra, exports), ShaderPackage::moduleDefinition(), graphicsDegraderImage()};
 }
 inline QMap<QString, QByteArray> runtime(const QString &version = QStringLiteral("6.8.3"))
 {

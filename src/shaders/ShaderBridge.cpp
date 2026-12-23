@@ -1,7 +1,9 @@
 #include "ShaderBridge.h"
 #include "ShaderPreferences.h"
 #include "Runtime.h"
+#include "PotatoControlProtocol.h"
 #include <cstdio>
+#include <cwchar>
 #include <string>
 #include <QtGlobal>
 #include <QCoreApplication>
@@ -22,12 +24,22 @@
 #include <QThread>
 #include <QTimer>
 #include <QWindow>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #ifndef BSI_SHADERS_BUILD_REVISION
 #define BSI_SHADERS_BUILD_REVISION "unversioned"
 #endif
 namespace BsiShaders {
 namespace {
+void updatePlayerPid(QWindow *window);
 // A child Bootstrap completes before its QML Window necessarily does. Do not
 // force QWindow::create()/winId() in that partially constructed Quick window
 // (notably Qt 5). Install API hooks early, and attach HWND ownership when Qt
@@ -39,7 +51,10 @@ public:
         if(object==window&&event->type()==QEvent::PlatformSurface){
             const auto *surface=static_cast<QPlatformSurfaceEvent*>(event);
             if(surface->surfaceEventType()==QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed)Runtime::instance().setWindow(0);
-            else if(window&&window->handle())Runtime::instance().setWindow(std::uintptr_t(window->winId()));
+            else if(window&&window->handle()){
+                Runtime::instance().setWindow(std::uintptr_t(window->winId()));
+                updatePlayerPid(window);
+            }
         }
         return false;
     }
@@ -55,9 +70,47 @@ struct State {
     bool announcedToken=false;
     QSet<ShaderBridge*> bridges;
     QPointer<SurfaceObserver> surfaceObserver;
+    std::uint32_t playerPid=0;
+    bool potatoControlConnected=false;
     bool attached=false,connected=false;
 };
 State &state(){static auto *s=new State;return *s;}
+void updatePlayerPid(QWindow *window){
+#ifdef _WIN32
+    DWORD pid=GetCurrentProcessId();
+    if(window&&window->handle()){
+        DWORD owner=0;GetWindowThreadProcessId(reinterpret_cast<HWND>(window->winId()),&owner);
+        if(owner)pid=owner;
+    }
+    state().playerPid=std::uint32_t(pid);
+#else
+    Q_UNUSED(window);
+#endif
+}
+bool sendPotatoControl(){
+#ifdef _WIN32
+    auto &s=state();if(!s.attached)return false;
+    const auto settings=s.preferences.texture();
+    PotatoControlPacket packet;packet.enabled=settings.enabled?1u:0u;
+    packet.reviewed=settings.externalOverridesReviewed?1u:0u;
+    packet.strength=settings.strength;
+    wchar_t name[96]{};
+    const unsigned long pid=s.playerPid?static_cast<unsigned long>(s.playerPid):static_cast<unsigned long>(GetCurrentProcessId());
+    if(std::swprintf(name,sizeof(name)/sizeof(name[0]),L"\\.\pipe\BSI-Potato-%lu",pid)<0)return s.potatoControlConnected=false;
+    if(!WaitNamedPipeW(name,0))return s.potatoControlConnected=false;
+    HANDLE pipe=CreateFileW(name,GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,0,nullptr);
+    if(pipe==INVALID_HANDLE_VALUE)return s.potatoControlConnected=false;
+    DWORD written=0,received=0;std::uint32_t acknowledgement=0;
+    const DWORD packetSize=DWORD(sizeof(packet)),ackSize=DWORD(sizeof(acknowledgement));
+    const BOOL sent=WriteFile(pipe,&packet,packetSize,&written,nullptr);
+    const BOOL acknowledged=sent&&written==packetSize
+        &&ReadFile(pipe,&acknowledgement,ackSize,&received,nullptr);
+    CloseHandle(pipe);
+    return s.potatoControlConnected=acknowledged&&received==ackSize&&acknowledgement==1;
+#else
+    return false;
+#endif
+}
 QString fileFor(const QString &instance){
     const auto key=QCryptographicHash::hash((QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath()+QLatin1Char('\n')+instance).toUtf8(),QCryptographicHash::Sha256).toHex();
     return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation))
@@ -121,6 +174,7 @@ ShaderBridge::ShaderBridge(QObject *parent):QObject(parent){
     state().bridges.insert(this);
     auto *timer=new QTimer(this);timer->setInterval(1000);
     connect(timer,&QTimer::timeout,this,[this]{
+        sendPotatoControl(); // retry if the user injects the module after opening Settings
         writeStatusToken();
         emit metricsChanged();
     });
@@ -243,6 +297,7 @@ QVariantMap ShaderBridge::metrics()const{
         if(i!=static_cast<std::size_t>(GlDeferredCopyExit::Expired))deferredRetiredOther+=m.textureDeferredAudit.exits[i];
     const auto label=[](RendererFamily f){return f==RendererFamily::Vulkan?"Vulkan":f==RendererFamily::DirectX?"DirectX":f==RendererFamily::OpenGL?"OpenGL":"Automatic / unknown";};
     return {{"hooksAttached",m.hooks},{"gameSurfaceObserved",m.observed},{"active",m.active},
+            {"potatoControlConnected",state().potatoControlConnected},
             {"requestedRenderer",m.requested==RendererFamily::Automatic?QStringLiteral("Automatic"):QString::fromLatin1(label(m.requested))},
             {"configuredRenderer",QString::fromLatin1(label(m.configured))},
             {"renderer",QString::fromLatin1(capability(m.renderer).label)},
@@ -291,7 +346,6 @@ QVariantMap ShaderBridge::metrics()const{
             {"textureDeferredHopBlocked",number(m.textureDeferredAudit.hopBlocked)},{"textureDeferredResourceBlocked",number(m.textureDeferredAudit.resourceBlocked)},
             {"textureHookDrawCalls",number(m.textureHookDrawCalls)},{"textureHookTransferCalls",number(m.textureHookTransferCalls)},
             {"textureHookImageCopyCalls",number(m.textureHookImageCopyCalls)},{"textureHookNativeImageCalls",number(m.textureHookNativeImageCalls)},
-            {"textureUploadCalls",number(m.textureUploadCalls)},{"textureUploadsResampled",number(m.textureUploadsResampled)},
             {"textureTransferApis",auditCounters(glTransferApiLabels,m.textureTransferAudit.calls)},
             {"textureTransferStops",auditCounters(glTransferLabels,m.textureTransferAudit.stops)},
             {"textureTransferObserveStops",auditCounters(glObserveLabels,m.textureTransferAudit.observeStops)},
@@ -359,8 +413,8 @@ QString ShaderBridge::diagnostics()const{
              m.value("textureDepthBypasses").toString(),m.value("textureBlendBypasses").toString(),
              m.value("textureSamplerBypasses").toString(),m.value("textureOtherBypasses").toString(),
              m.value("textureLastBypass").toString())+QLatin1Char('\n')+depthReport+QLatin1Char('\n')+producerReport+QLatin1Char('\n')+captureReport;
-    const auto policyReport=QStringLiteral("Potato texture mode: ENIGMA-style box-average downsample and bilinear restore at upload time, blended by saved opacity (%1%). Process-wide GL upload-hook entries: %2; resampled uploads forwarded on owned game drawables: %3. Both full-image and top-left full-region subimage uploads are eligible on an owned OpenGL/GLES game drawable. Unsupported layouts, translucent images, PBOs, and DirectX/Vulkan paths remain unchanged; existing resident textures are not rewritten. This is separate from the visual frame shader.")
-        .arg(m.value("potatoStrength").toString(),m.value("textureUploadCalls").toString(),m.value("textureUploadsResampled").toString());
+    const auto policyReport=QStringLiteral("Graphics degrader: potato.zip's OpenGL draw-time LOD profile. Strength %1% scales the reference 3.0 bias/minimum-LOD values; compatibility-profile disables/hints are applied only for the draw. BSI restores all prior GL state after the draw. Desktop OpenGL only; GLES, DirectX and Vulkan remain untouched. This is separate from the visual frame shader.")
+        .arg(m.value("potatoStrength").toString());
     const auto build=bridgeInfo();
     return QStringLiteral("Native shader module: %1; capture=%2\n")
         .arg(build.value("moduleBuildRevision").toString(),build.value("moduleCaptureVersion").toString())
@@ -384,7 +438,7 @@ void ShaderBridge::attach(QObject *object,const QString &instance,const QString 
     auto &s=state();
     if(!window||instance.trimmed().isEmpty()||instance.size()>128){s.error=QStringLiteral("The native player window/instance could not be identified. Shaders remain disabled.");notify();return;}
     if(s.attached&&s.instance!=instance){s.error=QStringLiteral("A different instance is already attached in this process; shaders remain unchanged.");notify();return;}
-    s.instance=instance;s.error.clear();s.preferences.load(fileFor(instance));
+    s.instance=instance;s.error.clear();updatePlayerPid(window);s.preferences.load(fileFor(instance));
     auto requested=RendererFamily::Automatic;
     if(graphicsRenderer==QLatin1String("gl"))requested=RendererFamily::OpenGL;
     else if(graphicsRenderer==QLatin1String("dx"))requested=RendererFamily::DirectX;
@@ -397,6 +451,7 @@ void ShaderBridge::attach(QObject *object,const QString &instance,const QString 
     s.surfaceObserver=new SurfaceObserver(window);
     Runtime::instance().start(window->handle()?std::uintptr_t(window->winId()):0);
     if(!s.connected){s.connected=true;QObject::connect(QCoreApplication::instance(),&QCoreApplication::aboutToQuit,[] {Runtime::instance().stop();});}
+    sendPotatoControl();
     notify();
 }
 QVariantMap ShaderBridge::apply(const QVariantMap &values,bool keepCurrentDisplay){
@@ -412,7 +467,10 @@ QVariantMap ShaderBridge::applyConfiguration(const QVariantMap &values,bool keep
         return {{"ok",false},{"msg",QStringLiteral("Shader settings must be saved on the player GUI thread.")}};
     if(!s.attached){s.error=QStringLiteral("No native player instance is attached.");notify();return {{"ok",false},{"msg",s.error}};}
     auto response=s.preferences.apply(values,keepCurrentDisplay,reviewKey);
-    if(response.value(QStringLiteral("ok")).toBool()){s.error.clear();Runtime::instance().set(s.preferences.parameters());Runtime::instance().setTexture(s.preferences.texture());}
+    if(response.value(QStringLiteral("ok")).toBool()){
+        s.error.clear();Runtime::instance().set(s.preferences.parameters());Runtime::instance().setTexture(s.preferences.texture());
+        sendPotatoControl();
+    }
     notify();return response;
 }
 } // namespace BsiShaders

@@ -3,6 +3,7 @@
 // a real protected driver/context, Windows detours or game-resource semantics.
 #include "GlTextureOverride.h"
 #include "GlPipeline.h"
+#include "GraphicsDegraderApi.h"
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -64,6 +65,13 @@ struct Fake {
     // How many times generation was ATTEMPTED, whether or not it worked.
     I generationAttempts=0;
     I active=3,program=1,depthWrite=1,depthFunction=0x0203,depthBits=24,framebuffer=0;
+    I profileMask=2;
+    std::array<U,5> potatoCaps{{0x0b60,0x0b10,0x0b41,0x0b24,0x0b20}};
+    std::array<bool,5> potatoEnabled{{true,false,true,true,false}};
+    std::array<U,5> potatoHintNames{{0x0c54,0x0c50,0x0c51,0x84ef,0x8b8b}};
+    std::array<I,5> potatoHintValues{{0x1100,0x1102,0x1100,0x1102,0x1100}};
+    std::array<U,4> textures3d{{3,0,0,0}},texturesCube{{4,0,0,0}};
+    std::array<F,128> textureBias2d{},textureMin2d{},textureBias3d{},textureMin3d{},textureBiasCube{},textureMinCube{};
     I depthWriteQueries=0,depthFunctionQueries=0,depthAttachmentQueries=0,shaderQueries=0;
     bool depth=true,blend=false,mips=true,colorWrite=true,drawBufferNone=false;
     U colorAttachment=99,readColorAttachment=88;
@@ -89,6 +97,7 @@ const unsigned char *GL_CALL getStringi(U,U index){
 void GL_CALL getInteger(U name,I *out){
     switch(name){
     case 0x821d:*out=g.extensionCount;break;
+    case 0x9126:*out=g.profileMask;break;
     case 0x821e:++g.flagsQueries;if(!g.protectionExtension)++g.illegalQueries;*out=g.protectedContext?0x10:0;break;
     case 0x8b4d:case 0x8cdf:*out=4;break;
     case 0x8824:*out=g.maximumDrawBuffers;break;
@@ -98,6 +107,8 @@ void GL_CALL getInteger(U name,I *out){
     case 0x0b74:++g.depthFunctionQueries;*out=g.depthFunction;break;
     case 0x84e0:*out=0x84c0+g.active;break;
     case 0x8069:*out=I(g.textures.at(std::size_t(g.active)));break;
+    case 0x806a:*out=I(g.textures3d.at(std::size_t(g.active)));break;
+    case 0x8514:*out=I(g.texturesCube.at(std::size_t(g.active)));break;
     // Each API defines only one of these. ANSWERING BOTH WOULD HIDE A REAL BUG:
     // querying a desktop-only enum on GLES (or the reverse) is GL_INVALID_ENUM,
     // and that error lands in the GAME's queue, not ours.
@@ -108,6 +119,18 @@ void GL_CALL getInteger(U name,I *out){
         require(g.desktop,"TEXTURE_BINDING_RECTANGLE is a desktop enum; querying it on GLES is an error");
         *out=0;break;
     case 0x8919:*out=I(g.bindings.at(std::size_t(g.active)));break;
+    case 0x0b60:case 0x0b10:case 0x0b41:case 0x0b24:case 0x0b20: {
+        for(std::size_t i=0;i<g.potatoCaps.size();++i){
+            if(g.potatoCaps[i]==name){*out=g.potatoEnabled[i];return;}
+        }
+        break;
+    }
+    case 0x0c54:case 0x0c50:case 0x0c51:case 0x84ef:case 0x8b8b: {
+        for(std::size_t i=0;i<g.potatoHintNames.size();++i){
+            if(g.potatoHintNames[i]==name){*out=g.potatoHintValues[i];return;}
+        }
+        break;
+    }
     case 0x8ca6:*out=g.framebuffer;break;case 0x8caa:*out=g.readFramebuffer;break;
     case 0x0c02:*out=g.readBufferNone?0:g.readFramebuffer?0x8ce0:0x0405;break;
     case 0x8825:*out=g.drawBufferNone?0:g.framebuffer?0x8ce0:0x0405;break;
@@ -127,7 +150,15 @@ void GL_CALL getBoolean(U name,B *out){
     if(name==0x0c23){std::fill_n(out,4,B(g.colorWrite));return;}
     require(name==0x0b72,"only public color/depth write masks are inspected");++g.depthWriteQueries;*out=B(g.depthWrite);
 }
-B GL_CALL enabled(U name){return B(name==0x0b71?g.depth:name==0x0be2?g.blend:false);}
+B GL_CALL enabled(U name){
+    if(name==0x0b71)return B(g.depth);
+    if(name==0x0be2)return B(g.blend);
+    for(std::size_t i=0;i<g.potatoCaps.size();++i)if(g.potatoCaps[i]==name)return B(g.potatoEnabled[i]);
+    return 0;
+}
+void GL_CALL enable(U name){for(std::size_t i=0;i<g.potatoCaps.size();++i)if(g.potatoCaps[i]==name)g.potatoEnabled[i]=true;}
+void GL_CALL disable(U name){for(std::size_t i=0;i<g.potatoCaps.size();++i)if(g.potatoCaps[i]==name)g.potatoEnabled[i]=false;}
+void GL_CALL hint(U name,U value){for(std::size_t i=0;i<g.potatoHintNames.size();++i)if(g.potatoHintNames[i]==name)g.potatoHintValues[i]=I(value);}
 void GL_CALL active(U unit){g.active=I(unit-0x84c0);g.refresh();}
 void GL_CALL program(U,U name,I *out){*out=name==0x8b86?2:128;}
 const char *uniforms[]{"first_test_owned_color_texture","second_test_owned_color_texture"};
@@ -178,7 +209,25 @@ void GL_CALL samplerFloat(U sampler,U name,F *out){
     if(name==0x8501){require(g.desktop,"never query desktop sampler bias on GLES");*out=s.bias;return;}
     *out=name==0x813a?s.low:name==0x813b?s.high:1;
 }
-void GL_CALL textureFloat(U,U name,F *out){samplerFloat(0,name,out);}
+void GL_CALL textureFloat(U target,U name,F *out){
+    const U texture=target==0x0de1?g.textures.at(std::size_t(g.active)):
+        target==0x806f?g.textures3d.at(std::size_t(g.active)):g.texturesCube.at(std::size_t(g.active));
+    auto *bias=target==0x0de1?&g.textureBias2d:target==0x806f?&g.textureBias3d:&g.textureBiasCube;
+    auto *minimum=target==0x0de1?&g.textureMin2d:target==0x806f?&g.textureMin3d:&g.textureMinCube;
+    *out=name==0x8501?bias->at(texture):minimum->at(texture);
+}
+void GL_CALL textureParameter(U target,U name,F value){
+    const U texture=target==0x0de1?g.textures.at(std::size_t(g.active)):
+        target==0x806f?g.textures3d.at(std::size_t(g.active)):g.texturesCube.at(std::size_t(g.active));
+    auto *values=name==0x8501?(target==0x0de1?&g.textureBias2d:target==0x806f?&g.textureBias3d:&g.textureBiasCube):
+        (target==0x0de1?&g.textureMin2d:target==0x806f?&g.textureMin3d:&g.textureMinCube);
+    values->at(texture)=value;
+}
+void GL_CALL bindTexture(U target,U texture){
+    if(target==0x0de1)g.textures.at(std::size_t(g.active))=texture;
+    else if(target==0x806f)g.textures3d.at(std::size_t(g.active))=texture;
+    else g.texturesCube.at(std::size_t(g.active))=texture;
+}
 U GL_CALL framebufferStatus(U target){
     require(target==0x8ca8||target==0x8ca9,"only legal core READ/DRAW framebuffer completeness queries");
     return (target==0x8ca8?g.readComplete:g.drawComplete)?0x8cd5:0x8cd6;
@@ -257,9 +306,9 @@ void *resolve(const char *name,void*){
 #define ENTRY(gl,fn) if(std::strcmp(name,"gl" #gl)==0)return reinterpret_cast<void*>(&fn)
     ENTRY(IsTexture,isTexture);ENTRY(IsRenderbuffer,isRenderbuffer);ENTRY(GetTextureParameteriv,namedTexture);ENTRY(GetTextureLevelParameteriv,namedLevel);ENTRY(GetNamedRenderbufferParameteriv,namedRenderbuffer);
     ENTRY(GetString,getString);ENTRY(GetStringi,getStringi);ENTRY(GetIntegerv,getInteger);ENTRY(GetIntegeri_v,getIndexedInteger);ENTRY(GetFloatv,getFloat);ENTRY(GetBooleanv,getBoolean);
-    ENTRY(IsEnabled,enabled);ENTRY(ActiveTexture,active);ENTRY(GetProgramiv,program);ENTRY(GetActiveUniform,uniform);
+    ENTRY(IsEnabled,enabled);ENTRY(Enable,enable);ENTRY(Disable,disable);ENTRY(Hint,hint);ENTRY(ActiveTexture,active);ENTRY(GetProgramiv,program);ENTRY(GetActiveUniform,uniform);
     ENTRY(GetUniformLocation,location);ENTRY(GetUniformiv,uniformValue);ENTRY(GetTexLevelParameteriv,level);
-    ENTRY(GetTexParameteriv,textureInteger);ENTRY(GetTexParameterfv,textureFloat);ENTRY(GetSamplerParameteriv,samplerInt);
+    ENTRY(GetTexParameteriv,textureInteger);ENTRY(GetTexParameterfv,textureFloat);ENTRY(TexParameterf,textureParameter);ENTRY(BindTexture,bindTexture);ENTRY(GetSamplerParameteriv,samplerInt);
     ENTRY(GetSamplerParameterfv,samplerFloat);ENTRY(GetFramebufferAttachmentParameteriv,attachment);ENTRY(CheckFramebufferStatus,framebufferStatus);ENTRY(GenSamplers,gen);
     ENTRY(DeleteSamplers,remove);ENTRY(SamplerParameteri,parameterInt);ENTRY(SamplerParameterf,parameterFloat);
     ENTRY(SamplerParameterfv,parameterVector);ENTRY(BindSampler,bind);
@@ -825,6 +874,52 @@ int main(){
         }
         require(completed&&failures>=4&&unitFailure&&bindingFailure,"inject every inspection allocation, including after unit change AND after a prior sampler replacement");
         std::printf("PASS: production %s %s sampler guards and %u injected allocation failures; active-unit/partial-binding rollback before the game draw and no sampler-name leaks\n",desktop?"desktop bias+floor":"GLES floor-only",policy==TextureDrawPolicy::OwnedMipCompatibility?"depth-independent compatibility":"depth-qualified control",failures);
+    }
+    {
+        g.reset();g.desktop=true;g.textures[0]=1;g.textures[1]=2;g.textures3d[0]=3;g.texturesCube[0]=4;
+        g.textureBias2d[1]=0.5f;g.textureMin2d[1]=-2.0f;g.samplers[1].bias=0.25f;g.samplers[1].low=-4.0f;
+        const auto beforeCaps=g.potatoEnabled;const auto beforeHints=g.potatoHintValues;
+        GlTextureOverride quality;std::string error;
+        require(quality.initialize(resolve,nullptr,&error),"initialize the direct potato.zip draw profile");
+        require(quality.beginPotatoLod(50)>0,"50 percent must prepare the source LOD profile");
+        require(g.textureBias2d[1]==1.5f&&g.textureMin2d[1]==1.5f&&g.samplers[1].bias==1.5f&&g.samplers[1].low==1.5f,
+                "50 percent scales the reference 3.0 LOD bias/minimum exactly to 1.5 on texture and sampler objects");
+        require(std::all_of(g.potatoEnabled.begin(),g.potatoEnabled.end(),[](bool value){return !value;})
+                &&std::all_of(g.potatoHintValues.begin(),g.potatoHintValues.end(),[](I value){return value==0x1101;}),
+                "compatibility contexts receive potato.zip's five disables and five GL_FASTEST hints");
+        unchanged();quality.end();
+        require(g.textureBias2d[1]==0.5f&&g.textureMin2d[1]==-2.0f&&g.samplers[1].bias==0.25f&&g.samplers[1].low==-4.0f
+                &&g.potatoEnabled==beforeCaps&&g.potatoHintValues==beforeHints,
+                "end restores every original texture, sampler, capability and hint value for Off and the next draw");
+        require(quality.beginPotatoLod(100)>0&&g.textureBias2d[1]==3.0f&&g.textureMin2d[1]==3.0f,
+                "100 percent matches potato.zip's exact 3.0 LOD constant");
+        quality.end();
+        const auto savedBias=g.textureBias2d[1];
+        require(!quality.beginPotatoLod(0)&&g.textureBias2d[1]==savedBias,
+                "zero strength is a native no-op");
+        quality.release();unchanged();
+    }
+    {
+        g.reset();g.desktop=true;g.textures[0]=1;g.textureBias2d[1]=0.25f;g.textureMin2d[1]=-1.0f;
+        char message[256]{};
+        void *degrader=GraphicsDegraderCreate(resolve,nullptr,0,message,sizeof(message));
+        require(degrader!=nullptr,"separate GraphicsDegrader C ABI creates a desktop GL profile context");
+        const unsigned changed=GraphicsDegraderBegin(degrader,100);
+        require(changed>0&&g.textureBias2d[1]==3.0f&&g.textureMin2d[1]==3.0f,
+                "separate GraphicsDegrader DLL API applies the original 3.0 LOD profile");
+        GraphicsDegraderEnd(degrader);
+        require(g.textureBias2d[1]==0.25f&&g.textureMin2d[1]==-1.0f,
+                "separate DLL API restores native texture state after the draw");
+        GraphicsDegraderDestroy(degrader);
+    }
+    {
+        g.reset();g.desktop=true;g.profileMask=1; // GL core profile
+        GlTextureOverride quality;std::string error;
+        require(quality.initialize(resolve,nullptr,&error)&&quality.beginPotatoLod(100)>0,
+                "core-profile desktop GL still supports the source texture/sampler LOD path");
+        require(g.potatoEnabled==Fake{}.potatoEnabled&&g.potatoHintValues==Fake{}.potatoHintValues,
+                "legacy capability/hint enums are not issued to a core-profile context");
+        quality.end();quality.release();unchanged();
     }
     std::puts("LIMIT: public-API doubles, not a protected driver, game-resource semantic proof, Windows interception or GPU certification");
 }

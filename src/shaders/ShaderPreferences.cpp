@@ -101,14 +101,14 @@ bool decodeValues(const QVariantMap &map,ShaderSavedConfiguration *c,QString *er
     if(version>=3){
         if(map.value(QStringLiteral("potatoGraphic")).userType()!=QMetaType::Bool
            ||map.value(QStringLiteral("textureOverridesReviewed")).userType()!=QMetaType::Bool)
-            return refuse(error,QStringLiteral("Potato graphic and its driver-override review must be booleans."));
+            return refuse(error,QStringLiteral("Graphics degrader and its driver-override review must be booleans."));
         c->texture.enabled=map.value(QStringLiteral("potatoGraphic")).toBool();
         c->texture.externalOverridesReviewed=map.value(QStringLiteral("textureOverridesReviewed")).toBool();
         if(c->texture.enabled&&!c->texture.externalOverridesReviewed)
-            return refuse(error,QStringLiteral("Review existing driver LOD/AA overrides before enabling experimental Potato graphic. No NVIDIA/AMD/Intel profile is reset or certified by this switch."));
+            return refuse(error,QStringLiteral("Review existing driver LOD/AA overrides before enabling the experimental graphics degrader. No NVIDIA/AMD/Intel profile is reset or certified by this switch."));
     }
     if(version>=4&&!integer(map.value(QStringLiteral("potatoStrength")),0,100,&c->texture.strength))
-        return refuse(error,QStringLiteral("Potato upload opacity must be a finite integer percentage from 0 to 100."));
+        return refuse(error,QStringLiteral("Graphics-degradation strength must be a finite integer percentage from 0 to 100."));
     c->potato=PotatoMode(mode);return true;
 }
 QJsonObject resolutionJson(const DisplayResolution &r){return {{QStringLiteral("width"),r.width},{QStringLiteral("height"),r.height},{QStringLiteral("custom"),r.custom}};}

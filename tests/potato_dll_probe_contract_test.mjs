@@ -13,8 +13,8 @@ const cmake = read('tests/potato-dll/CMakeLists.txt');
 assert.match(ci, /test_potato_dll:[\s\S]*?type: boolean[\s\S]*?default: false/);
 assert.match(ci, /github\.event_name == 'workflow_dispatch' && inputs\.test_potato_dll && !inputs\.test_supplied_dll/);
 assert.match(ci, /uses: \.\/\.github\/workflows\/potato-dll-probe\.yml\s+with:\s+execute_original_dll: \$\{\{ inputs\.test_potato_dll \}\}/);
-assert.equal((ci.match(/!inputs\.test_supplied_dll && !inputs\.test_potato_dll/g) || []).length, 4,
-  'An explicit payload probe must not also queue ordinary application builds');
+assert.equal((ci.match(/github\.event_name != 'workflow_dispatch' \|\| \(!inputs\.test_supplied_dll && !inputs\.test_potato_dll\)/g) || []).length, 4,
+  'Every ordinary CI job must be gated off for an explicit payload probe; the opt-in probe jobs are excluded');
 assert.match(ci, /node tests\/potato_dll_probe_contract_test\.mjs/);
 assert.match(ci, /- name: Test Potato reference identities with synthetic data only \(no supplied DLL execution\)\s+run: python -m unittest discover -s tests\/potato-dll -p '\*_test\.py'/);
 assert.match(compare, /ed56050e890d9bf9efa8df08cd5eee2f143041cb49b983760c231e2c1fbca449/);
@@ -92,8 +92,10 @@ assert.match(host, /BindSampler\(0,nativeSampler\);draw\(\);restored=pixel\(\)/)
 assert.match(host, /restored==before&&sourceState\(\)==savedSource&&state\(\)==savedState/);
 assert.match(run, /\$alternatives.Count -eq 2/);
 assert.match(run, /allIndependentCasesPassed=\$alternativesPassed/);
-assert.doesNotMatch(host, /\b(?:LoadLibrary[AW]?|FreeLibrary)\s*\(/,
-  'No explicit payload load or unsafe unload');
+assert.doesNotMatch(host, /\bLoadLibrary[AW]?\s*\([^)]*BsiPotatoOriginal\.dll/i,
+  'The supplied original DLL must never be explicitly loaded; its test case resolves only through the disposable host import table');
+assert.match(host, /LoadLibraryW\(L"GraphicsDegrader\.dll"\)/,
+  'The production companion may be explicitly loaded by the separate software-WGL fixture');
 assert.doesNotMatch(host, /^\s*proxy_(?:DirectInput8Create|VerQueryValueW)\s*\(/m,
   'A declared import anchor must never be called');
 assert.doesNotMatch(cmake, /add_test\(/);

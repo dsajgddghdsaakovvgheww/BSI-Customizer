@@ -157,7 +157,7 @@ Card {
                     text: panel.operation === "install"
                         ? qsTr("I have closed every player instance, backed up the installation and accept invalidating the EXE signature and loading this bundled regular DLL. Compatibility checks do not certify game rendering, GPU/driver safety or anti-cheat acceptance. I will test a disposable installation first.")
                         : panel.operation === "remove"
-                          ? qsTr("Close every player instance. This removes the exact owned source fragments and four-file shader module, not the native Settings redesign or saved preferences. Edited, conflicting or unowned files are refused rather than overwritten.")
+                          ? qsTr("Close every player instance. This removes the exact owned source fragments and five-file shader module (including separate GraphicsDegrader.dll), not the native Settings redesign or saved preferences. Edited, conflicting or unowned files are refused rather than overwritten.")
                           : qsTr("Close every player instance and keep all recovery files. A prepared transaction is rolled back to its verified previous pair; a committed transaction is only verified and cleaned up. Any external conflict stops recovery without overwriting it.")
                 }
                 StudioCheckBox {

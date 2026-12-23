@@ -12,6 +12,7 @@ namespace ShaderPackage {
 struct Payload {
     QByteArray dll;
     QByteArray qmldir;
+    QByteArray graphicsDegraderDll;
 };
 struct Result {
     bool ok = false;
@@ -39,6 +40,9 @@ Dependencies dependencies(const QByteArray &image, bool dll);
 bool systemModule(const QString &name);
 QString sha256(const QByteArray &bytes);
 QString payloadHash(const Payload &payload);
+// Read-only compatibility fingerprint for the former two-artifact bundle,
+// used only to preserve safe removal/recovery during the module upgrade.
+QString legacyPayloadHash(const Payload &payload);
 QByteArray moduleDefinition();
 // Accompanies the installed module, including binary redistribution notices.
 QByteArray licenseNotices();

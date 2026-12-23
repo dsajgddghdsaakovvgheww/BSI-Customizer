@@ -29,6 +29,7 @@ QJsonObject row(const QString &version, const ShaderPackage::Payload &p)
 {
     return {{"id", QStringLiteral("qt-") + version}, {"qtVersion", version},
         {"packageSha256", ShaderPackage::payloadHash(p)}, {"dllSha256", ShaderPackage::sha256(p.dll)},
+        {"graphicsDegraderSha256", ShaderPackage::sha256(p.graphicsDegraderDll)},
         {"qmldirSha256", ShaderPackage::sha256(p.qmldir)}};
 }
 QByteArray index(const QJsonArray &rows)
@@ -46,6 +47,7 @@ int main(int argc, char **argv)
         const auto p = ShaderPackageFixture::payload(version);
         const QString id = QStringLiteral("qt-") + version;
         files.insert(id + QStringLiteral("/BSIShaders.dll"), p.dll);
+        files.insert(id + QStringLiteral("/GraphicsDegrader.dll"), p.graphicsDegraderDll);
         files.insert(id + QStringLiteral("/qmldir"), p.qmldir);
         rows << row(version, p);
     }
@@ -83,7 +85,7 @@ int main(int argc, char **argv)
     rejected(index(changed), reader, QStringLiteral("Duplicate versions cannot select an ambiguous binary"));
     changed << rows[0] << rows[0];
     rejected(index(changed), reader, QStringLiteral("At most four packages"));
-    for (const auto &field : {QStringLiteral("id"), QStringLiteral("qtVersion"), QStringLiteral("packageSha256"), QStringLiteral("dllSha256"), QStringLiteral("qmldirSha256")}) {
+    for (const auto &field : {QStringLiteral("id"), QStringLiteral("qtVersion"), QStringLiteral("packageSha256"), QStringLiteral("dllSha256"), QStringLiteral("graphicsDegraderSha256"), QStringLiteral("qmldirSha256")}) {
         auto object = rows[0].toObject(); object[field] = field == QLatin1String("id") ? QStringLiteral("../../user.dll") : QStringLiteral("invalid");
         changed = rows; changed[0] = object;
         rejected(index(changed), reader, QStringLiteral("Bad identity/hash is refused before file access: ") + field);
@@ -105,6 +107,7 @@ int main(int argc, char **argv)
             const auto p = ShaderPackageFixture::payload(baseline, {}, true);
             publicRows << row(baseline, p);
             publicFiles.insert(QStringLiteral("qt-") + baseline + QStringLiteral("/BSIShaders.dll"), p.dll);
+            publicFiles.insert(QStringLiteral("qt-") + baseline + QStringLiteral("/GraphicsDegrader.dll"), p.graphicsDegraderDll);
             publicFiles.insert(QStringLiteral("qt-") + baseline + QStringLiteral("/qmldir"), p.qmldir);
         }
         const auto decoded = ShaderBundle::decode(index(publicRows), [&](const QString &name) { return publicFiles.value(name); });

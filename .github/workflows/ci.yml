@@ -20,6 +20,11 @@ on:
         type: boolean
         required: false
         default: false
+      test_potato_zip_paired:
+        description: 'Opt in: compare the exact hash-pinned potato.zip already in this revision against the production degrader on offline software WGL'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -55,6 +60,90 @@ jobs:
     uses: ./.github/workflows/potato-dll-probe.yml
     with:
       execute_original_dll: ${{ inputs.test_potato_dll }}
+
+  potato-exact-zip-paired:
+    name: Exact supplied ZIP vs production degrader (one-run software WGL)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.test_potato_zip_paired && !inputs.test_supplied_dll && !inputs.test_potato_dll }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install data-only archive parsers
+        run: python -m pip install pefile==2024.8.26 rarfile==4.2
+      - name: Run synthetic fixed-file and hash-refusal tests
+        run: python -m unittest discover -s tests/potato-dll -p '*_test.py'
+      - name: Build probe hosts and the actual production GraphicsDegrader companion
+        id: build-probes
+        shell: pwsh
+        run: |
+          $buildLog = Join-Path $env:RUNNER_TEMP 'potato-probe-build.log'
+          function Publish-SafeBuildDiagnostics([string]$title) {
+            $lines = @(Get-Content $buildLog | Select-String -Pattern 'CMake Error|fatal error|error C[0-9]+|warning C[0-9]+|LNK[0-9]+|could not|not found|No such' | Select-Object -Last 16 | ForEach-Object { $_.Line })
+            if ($lines.Count -eq 0) { $lines = @(Get-Content $buildLog -Tail 16) }
+            $detail = ($lines -join ' | ')
+            if ($detail.Length -gt 3000) { $detail = $detail.Substring($detail.Length - 3000) }
+            $detail = $detail.Replace('%','%25').Replace("`r",'%0D').Replace("`n",'%0A')
+            Write-Output ("::error title=$title::$detail")
+            Get-Content $buildLog -Tail 80 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+          cmake -S tests/potato-dll -B build-potato-probe -A x64 2>&1 | Tee-Object -FilePath $buildLog
+          if ($LASTEXITCODE -ne 0) {
+            Publish-SafeBuildDiagnostics 'Safe probe CMake configuration diagnostics'
+            throw 'Probe CMake configuration failed; diagnostic annotation attached'
+          }
+          cmake --build build-potato-probe --config Release --parallel 2>&1 | Tee-Object -FilePath $buildLog -Append
+          if ($LASTEXITCODE -ne 0) {
+            Publish-SafeBuildDiagnostics 'Safe probe build diagnostics'
+            throw 'Probe/production companion build failed; diagnostic annotation attached'
+          }
+          $tokens = $null; $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $env:GITHUB_WORKSPACE 'tests/potato-dll/run-zip-paired.ps1'), [ref]$tokens, [ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count -ne 0) { throw 'Paired runner PowerShell syntax validation failed' }
+      - name: Prepare pinned Mesa llvmpipe WGL provider as data only
+        id: prepare-mesa
+        shell: pwsh
+        run: |
+          python tests/potato-dll/prepare_mesa.py --work "$env:RUNNER_TEMP/potato-probe-data" --sevenzip "$env:ProgramFiles/7-Zip/7z.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned software-WGL provider preparation failed' }
+      - name: Test exact ZIP DLL texture fixture
+        if: ${{ always() && steps.build-probes.outcome == 'success' && steps.prepare-mesa.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          ./tests/potato-dll/run-zip-paired.ps1 -ExplicitlyAllowOriginalDll -CaseName zip-original-texture -WorkspaceZip "$env:GITHUB_WORKSPACE/potato.zip" -Prepared "$env:RUNNER_TEMP/potato-probe-data" -Build "$env:GITHUB_WORKSPACE/build-potato-probe" -Results "$env:RUNNER_TEMP/potato-probe-results"
+      - name: Test production degrader texture fixture
+        if: ${{ always() && steps.build-probes.outcome == 'success' && steps.prepare-mesa.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          ./tests/potato-dll/run-zip-paired.ps1 -ExplicitlyAllowOriginalDll -CaseName production-texture -WorkspaceZip "$env:GITHUB_WORKSPACE/potato.zip" -Prepared "$env:RUNNER_TEMP/potato-probe-data" -Build "$env:GITHUB_WORKSPACE/build-potato-probe" -Results "$env:RUNNER_TEMP/potato-probe-results"
+      - name: Test exact ZIP DLL sampler fixture
+        if: ${{ always() && steps.build-probes.outcome == 'success' && steps.prepare-mesa.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          ./tests/potato-dll/run-zip-paired.ps1 -ExplicitlyAllowOriginalDll -CaseName zip-original-sampler -WorkspaceZip "$env:GITHUB_WORKSPACE/potato.zip" -Prepared "$env:RUNNER_TEMP/potato-probe-data" -Build "$env:GITHUB_WORKSPACE/build-potato-probe" -Results "$env:RUNNER_TEMP/potato-probe-results"
+      - name: Test production degrader sampler fixture
+        if: ${{ always() && steps.build-probes.outcome == 'success' && steps.prepare-mesa.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          ./tests/potato-dll/run-zip-paired.ps1 -ExplicitlyAllowOriginalDll -CaseName production-sampler -WorkspaceZip "$env:GITHUB_WORKSPACE/potato.zip" -Prepared "$env:RUNNER_TEMP/potato-probe-data" -Build "$env:GITHUB_WORKSPACE/build-potato-probe" -Results "$env:RUNNER_TEMP/potato-probe-results"
+      - name: Upload sanitized fixture measurements only (never ZIP, DLL, or raw logs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: potato-exact-zip-wgl-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/potato-probe-results/*.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Delete private ZIP and prepared DLL data
+        if: always()
+        shell: pwsh
+        run: |
+          Remove-Item -LiteralPath "$env:RUNNER_TEMP/potato-probe-data" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item -LiteralPath "$env:GITHUB_WORKSPACE/potato.zip" -Force -ErrorAction SilentlyContinue
 
   rpc-scan-regression:
     if: ${{ github.event_name != 'workflow_dispatch' || (!inputs.test_supplied_dll && !inputs.test_potato_dll) }}
