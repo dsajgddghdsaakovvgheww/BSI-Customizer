@@ -100,6 +100,7 @@ try {
         if ($case.Type -eq 'original') {
             Require ($data.kind -eq 'original-supplied-DLL-WGL-software-probe') 'Unexpected original ZIP probe schema'
             $bound = $case.Mode -eq 'sampler'
+            Write-BoundedEvidence 'Potato paired observed original probe' ([ordered]@{ case=$case.Name; exit=$exit; kind=$data.kind; importLoaded=[bool]$data.importLoaded; anchorCalled=[bool]$data.anchorCalled; softwareRenderer=[bool]$data.softwareRenderer; depthTestEnabled=[bool]$data.depthTestEnabled; parametersPersistAfterDraw=[bool]$data.parametersPersistAfterDraw; pixelsChanged=[bool]$data.pixelsChanged; drawMutationAfterSwap=[bool]$data.drawMutationAfterSwap; textureBias=$data.textureBias; textureMinLod=$data.textureMinLod; minifiedMip=$data.minifiedMip; sampledMip=$data.sampledMip; activeUnitRestored=[bool]$data.activeUnitRestored; samplerBound=[bool]$data.samplerBound; samplerBias=$data.samplerBias; samplerMinLod=$data.samplerMinLod; gameExecuted=[bool]$data.gameExecuted; physicalGpuTested=[bool]$data.physicalGpuTested })
             $passed = $exit -eq 0 -and $data.importLoaded -eq $true -and $data.anchorCalled -eq $false `
                 -and $data.softwareRenderer -eq $true -and $data.depthTestEnabled -eq $false `
                 -and $data.parametersPersistAfterDraw -eq $true -and $data.pixelsChanged -eq $true `
@@ -111,6 +112,7 @@ try {
             $row = [ordered]@{ name=$case.Name; archiveSha256=$zipHash; dllSha256=$dllHash; sampledMip=[int]$data.sampledMip; minifiedMip=[int]$data.minifiedMip; pixelsChanged=[bool]$data.pixelsChanged; mechanismObserved=[bool]$data.mechanismObserved; outboundBlocked=$true; passed=$passed; gameExecuted=$false; physicalGpuTested=$false }
         } else {
             Require ($data.kind -eq 'production-GraphicsDegrader-WGL-software-probe') 'Unexpected production companion probe schema'
+            Write-BoundedEvidence 'Potato paired observed production probe' ([ordered]@{ case=$case.Name; exit=$exit; kind=$data.kind; companionLoaded=[bool]$data.companionLoaded; softwareRenderer=[bool]$data.softwareRenderer; strength=$data.strength; beginChangedCount=$data.beginChangedCount; degradedMip=$data.degradedMip; degradedMinifiedMip=$data.degradedMinifiedMip; offExact=[bool]$data.offExact; stateRestored=[bool]$data.stateRestored; passed=[bool]$data.passed; gameExecuted=[bool]$data.gameExecuted; physicalGpuTested=[bool]$data.physicalGpuTested })
             $passed = $exit -eq 0 -and $data.companionLoaded -eq $true -and $data.softwareRenderer -eq $true `
                 -and $data.strength -eq 100 -and $data.beginChangedCount -gt 0 `
                 -and $data.degradedMip -eq 3 -and $data.degradedMinifiedMip -eq 6 `
