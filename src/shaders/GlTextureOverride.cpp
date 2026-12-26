@@ -538,7 +538,11 @@ bool GlTextureOverride::resampleUpload(unsigned target,int level,int width,int h
                                        const void *pixels,int opacity,std::vector<unsigned char> *output){
     if(!output)return false;
     output->clear();auto &g=*impl;
-    if(!g.uploadReady||g.protectedContext||target!=0x0de1||!pixels||type!=0x1401||level<0||level>12
+    // Base level only. A level>0 upload is a single mip whose width/height are
+    // the mip dimensions, so resampling it would blur a level of a chain the
+    // base upload already produced; the documented scope is full-image base
+    // uploads only, and one native upload per texture.
+    if(!g.uploadReady||g.protectedContext||target!=0x0de1||!pixels||type!=0x1401||level!=0
        ||width<64||height<64||width>2048||height>2048||opacity<1||opacity>100)return false;
     I boundTexture=0;g.GetIntegerv(0x8069,&boundTexture);if(boundTexture<=0)return false;
     if(g.protectedTextures){I protectedImage=1;g.GetTexParameteriv(target,0x8bfa,&protectedImage);if(protectedImage)return false;}
