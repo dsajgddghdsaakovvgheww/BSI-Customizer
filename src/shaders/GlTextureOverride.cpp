@@ -538,7 +538,11 @@ bool GlTextureOverride::resampleUpload(unsigned target,int level,int width,int h
                                        const void *pixels,int opacity,std::vector<unsigned char> *output){
     if(!output)return false;
     output->clear();auto &g=*impl;
-    if(!g.uploadReady||g.protectedContext||target!=0x0de1||!pixels||type!=0x1401||level<0||level>12
+    // Base level only. A level>0 upload is a single mip whose width/height are
+    // the mip dimensions, so resampling it would blur a level of a chain the
+    // base upload already produced; the documented scope is full-image base
+    // uploads only, and one native upload per texture.
+    if(!g.uploadReady||g.protectedContext||target!=0x0de1||!pixels||type!=0x1401||level!=0
        ||width<64||height<64||width>2048||height>2048||opacity<1||opacity>100)return false;
     I boundTexture=0;g.GetIntegerv(0x8069,&boundTexture);if(boundTexture<=0)return false;
     if(g.protectedTextures){I protectedImage=1;g.GetTexParameteriv(target,0x8bfa,&protectedImage);if(protectedImage)return false;}
@@ -803,38 +807,23 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
                 genSampling.maximumLod=current.hi;genSampling.lodBias=current.bias;
                 genSampling.comparison=current.compare!=0;genSampling.anisotropic=current.anisotropy>1;
                 genSampling.customReduction=g.minmax&&current.reduction!=0x9367;
-                // Target check, and it is not a formality. glGenerateMipmap only
-                // processes ordinary texture targets (2D / 3D / cube / array);
-                // it is INVALID_OPERATION on a GL_TEXTURE_EXTERNAL_OES or
-                // GL_TEXTURE_RECTANGLE texture. An EGLImage-backed compositor
-                // input is exactly that: it has one level by construction, so a
-                // one-level texture on those targets is a permanent state, not
-                // something a call can fix. Attempting it would emit an error into
-                // the application's queue and change nothing.
-                // 0x8069 (TEXTURE_BINDING_2D) returns the NAME bound to that
-                // target, not a target enum, so "is this a general target" is
-                // answered by comparing names: if the texture is the one bound to
-                // an EXTERNAL_OES or RECTANGLE target, generation is illegal on it.
-                // Querying an enum the current API does not define is itself an
-                // error: GL_TEXTURE_RECTANGLE does not exist on GLES, and
-                // GL_TEXTURE_EXTERNAL_OES does not exist in desktop core. Asking
-                // for both unconditionally pushed GL_INVALID_ENUM into the
-                // application's error queue on every inspected texture. So ask
-                // each API only for what it actually defines, and only when the
-                // extension that introduces it is present.
-                I externalBinding=0,rectangleBinding=0;
-                bool isExternal=false,isRectangle=false;
-                if(g.es){
-                    if(g.extension("GL_OES_EGL_image_external")||g.extension("GL_OES_EGL_image_external_essl3")){
-                        g.GetIntegerv(0x8d67,&externalBinding); // TEXTURE_BINDING_EXTERNAL_OES
-                        isExternal=externalBinding==I(texture);
-                    }
-                }else{
-                    g.GetIntegerv(0x84f6,&rectangleBinding);     // TEXTURE_BINDING_RECTANGLE, core GL3
-                    isRectangle=rectangleBinding==I(texture);
-                }
-                const bool generalTarget=!isExternal&&!isRectangle;
-                if(g.GenerateMipmap&&g.generateAvailable&&generalTarget&&gen.singleLevelVerified){
+                // Target check: glGenerateMipmap is INVALID_OPERATION on a
+                // GL_TEXTURE_EXTERNAL_OES or GL_TEXTURE_RECTANGLE texture, so the
+                // target must be an ordinary one. It already is.
+                // The target is already KNOWN here, and no extra query is needed.
+                // This texture was discovered through GL_TEXTURE_BINDING_2D (0x8069)
+                // on the active unit, and 0x8069 returns the name bound to the 2D
+                // target only. An EXTERNAL_OES or RECTANGLE object is a different
+                // target and therefore a different object name, so it can never be
+                // the texture this branch is holding.
+                //
+                // Probing TEXTURE_BINDING_RECTANGLE (0x84f6) or
+                // TEXTURE_BINDING_EXTERNAL_OES (0x8d67) to re-learn that was wrong
+                // twice over: 0x8d67 is undefined in desktop core and 0x84f6 is
+                // undefined on GLES, so one of the two raised GL_INVALID_ENUM into
+                // the application's error queue on every one-level texture, which
+                // is the environment's queue, not ours. The fixtures caught it.
+                if(g.GenerateMipmap&&g.generateAvailable&&gen.singleLevelVerified){
                     const auto generated=planMipmapGeneration(mode,gen,genSampling,strength);
                     if(generated.decision==TextureReductionDecision::GeneratedInPlace&&!g.generationFresh(U(texture),mode,strength)){
                         // The texture is ALREADY bound to this unit - it was read

@@ -107,7 +107,7 @@
     const profile = aboutWork || state.aboutProfile || {};
     const links = Array.isArray(profile.links) ? profile.links : [];
     return {
-      developerName: profile.developerName || 'Mr.Pc Gamer & Romulos',
+      developerName: profile.developerName || 'Mr.Pc Gamer',
       tagline: profile.tagline || 'BlueStacks tools · with contributor Nova',
       links: links.slice(0, 8).map(link => ({ kind: link.kind || 'custom', title: link.title || '', url: link.url || '' }))
     };
@@ -382,12 +382,11 @@
     }
     else if (name === 'settings-about-save' || name === 'settings-about-reset') {
       const profile = name === 'settings-about-reset' ? {
-        developerName: 'Mr.Pc Gamer & Romulos', tagline: 'BlueStacks tools · with contributor Nova',
+        developerName: 'Mr.Pc Gamer', tagline: 'BlueStacks tools · with contributor Nova',
         links: [
           {kind:'github',title:'Open-source project',url:'https://github.com/MrPcGamerYT/BSI-Customizer'},
           {kind:'discord',title:'Community Discord',url:'https://discord.gg/5qkKPRZkWa'},
           {kind:'youtube',title:'Mr.Pc Gamer on YouTube',url:'https://www.youtube.com/@MR.PC_GAMER_YT?sub_confirmation=1'},
-          {kind:'youtube',title:'Romulos on YouTube',url:'https://www.youtube.com/@Romulus_FF?sub_confirmation=1'}
         ]
       } : readAboutFormProfile();
       await request('setAboutProfile', profile);

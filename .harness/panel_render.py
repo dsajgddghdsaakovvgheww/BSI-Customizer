@@ -61,7 +61,7 @@ QtObject {
 QtObject { property bool reduceMotion: true; property bool backgroundMotion: false;
            property int effectiveTheme: 0; property color accentColor: "#7c5cff" }''')
     settings = create('''import QtQuick
-QtObject { property string aboutDeveloperName: "Mr.Pc Gamer & Romulos"
+QtObject { property string aboutDeveloperName: "Mr.Pc Gamer"
            property string aboutTagline: "BlueStacks tools · with contributor Nova"
            property var aboutLinks: []; property var settingsPanelProfile: ({tabIcons:{},hiddenTabs:[]})
            function openExeFolder(){} }''')

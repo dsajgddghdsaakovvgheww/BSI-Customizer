@@ -1,0 +1,50 @@
+From c51336944f64e6212037d16660491913c11ac8a8 Mon Sep 17 00:00:00 2001
+From: Arena Agent <agent@arena.ai>
+Date: Thu, 17 Dec 2026 16:01:39 +0000
+Subject: [PATCH 2/2] Build the portable EXE and run CI on
+ arena/19d193c2-bsi-customizer
+
+Co-authored-by: arena-ai-coding-agent[bot] <298482267+arena-ai-coding-agent[bot]@users.noreply.github.com>
+---
+ .github/workflows/ci.yml      | 2 +-
+ .github/workflows/release.yml | 4 ++--
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 905e807..336d9fd 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -6,7 +6,7 @@ name: CI
+ # "Run workflow" to check work in progress.
+ on:
+   push:
+-    branches: [main, arena/3f309c3c-bsi-customizer, arena/c19d0730-bsi-customizer, arena/038fda0d-bsi-customizer]
++    branches: [main, arena/3f309c3c-bsi-customizer, arena/c19d0730-bsi-customizer, arena/038fda0d-bsi-customizer, arena/19d193c2-bsi-customizer]
+   pull_request:
+   workflow_dispatch:
+     inputs:
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index 97b9912..e0a4e0f 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -9,7 +9,7 @@ on:
+   push:
+     # This development branch produces test artifacts only. Publishing below
+     # remains restricted to tags or an explicit publish_release dispatch.
+-    branches: [main, arena/3f309c3c-bsi-customizer]
++    branches: [main, arena/3f309c3c-bsi-customizer, arena/19d193c2-bsi-customizer]
+     tags: ['v*']
+   pull_request:
+   workflow_dispatch:
+@@ -45,7 +45,7 @@ concurrency:
+   group: single-exe-${{ github.event_name }}-${{ github.ref }}
+   # Superseded test builds should not block the latest installer. Never cancel
+   # a tag release or an explicitly requested manual publication.
+-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/arena/3f309c3c-bsi-customizer') || (github.event_name == 'workflow_dispatch' && !inputs.publish_release) }}
++  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/arena/3f309c3c-bsi-customizer' || github.ref == 'refs/heads/arena/19d193c2-bsi-customizer')) || (github.event_name == 'workflow_dispatch' && !inputs.publish_release) }}
+ 
+ env:
+   QT_VERSION: "6.8.3"
+-- 
+2.39.5
+

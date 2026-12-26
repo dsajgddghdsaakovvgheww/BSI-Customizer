@@ -369,6 +369,44 @@ DWORD launch(const std::wstring &root, int count, wchar_t **arguments)
 }
 } // namespace
 
+// A double-click failure has nowhere to print: stderr is not a console, and a
+// Windows policy, an antivirus block or a refused elevation can stop the
+// process before any window appears. Persist the reason so the user can send
+// one file instead of describing a flash on screen.
+void logFailure(const wchar_t *message) {
+    wchar_t base[MAX_PATH] {};
+    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", base, MAX_PATH);
+    if (!length || length >= MAX_PATH) return;
+    std::wstring directory(base);
+    directory += L"\\BSI-Customizer";
+    CreateDirectoryW(directory.c_str(), nullptr);
+    std::wstring path(directory);
+    path += L"\\portable-launch.log";
+
+    SYSTEMTIME now {};
+    GetLocalTime(&now);
+    wchar_t stamp[64] {};
+    swprintf_s(stamp, L"%04u-%02u-%02u %02u:%02u:%02u ", now.wYear, now.wMonth, now.wDay,
+               now.wHour, now.wMinute, now.wSecond);
+
+    std::wstring line(stamp);
+    line += message;
+    line += L"\r\n";
+    const int bytes = WideCharToMultiByte(CP_UTF8, 0, line.c_str(), int(line.size()),
+                                          nullptr, 0, nullptr, nullptr);
+    if (bytes <= 0) return;
+    std::string utf8(std::size_t(bytes), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, line.c_str(), int(line.size()), utf8.data(), bytes, nullptr, nullptr);
+
+    const HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS,
+                                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(file, utf8.data(), DWORD(utf8.size()), &written, nullptr);
+    CloseHandle(file);
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
 {
     int count = 0;
@@ -403,9 +441,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int)
         }
         return int(launch(directory.path, count, arguments));
     } catch (const Failure &error) {
+        logFailure(error.message.c_str());
         output(STD_ERROR_HANDLE, L"BSI Customizer Portable: " + error.message + L"\n");
         if (!diagnostic && !usable(GetStdHandle(STD_ERROR_HANDLE))) MessageBoxW(nullptr, error.message.c_str(), L"BSI Customizer Portable", MB_OK | MB_ICONERROR);
     } catch (...) {
+        logFailure(L"unexpected launch error");
         output(STD_ERROR_HANDLE, L"BSI Customizer Portable: unexpected launch error\n");
         if (!diagnostic && !usable(GetStdHandle(STD_ERROR_HANDLE))) MessageBoxW(nullptr, L"Unexpected launch error.", L"BSI Customizer Portable", MB_OK | MB_ICONERROR);
     }

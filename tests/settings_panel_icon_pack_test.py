@@ -102,7 +102,7 @@ links = "\n".join(
         ("Website", "https://example.com/customizer"),
     ])
 values = {
-    "DEVELOPER": json.dumps("Mr.Pc Gamer & Romulos"),
+    "DEVELOPER": json.dumps("Mr.Pc Gamer"),
     "TAGLINE": json.dumps("BlueStacks tools · with contributor Nova", ensure_ascii=False),
     "HIDDEN_TABS": "[]",
     "TAB_ICONS": "(" + json.dumps(icons, separators=(",", ":")) + ")",

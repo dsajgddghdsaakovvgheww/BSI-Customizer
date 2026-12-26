@@ -24,9 +24,6 @@ QVariantList defaultAboutLinks()
         QVariantMap { { QStringLiteral("kind"), QStringLiteral("youtube") },
                       { QStringLiteral("title"), QStringLiteral("Mr.Pc Gamer on YouTube") },
                       { QStringLiteral("url"), QStringLiteral("https://www.youtube.com/@MR.PC_GAMER_YT?sub_confirmation=1") } },
-        QVariantMap { { QStringLiteral("kind"), QStringLiteral("youtube") },
-                      { QStringLiteral("title"), QStringLiteral("Romulos on YouTube") },
-                      { QStringLiteral("url"), QStringLiteral("https://www.youtube.com/@Romulus_FF?sub_confirmation=1") } }
     };
 }
 
@@ -75,9 +72,9 @@ SettingsManager::SettingsManager(QObject *parent, bool initialize)
     m_confPath = settings.value(QStringLiteral("paths/conf")).toString();
     m_fpsAutoDetect = settings.value(QStringLiteral("fps/autoDetect"), true).toBool();
     m_aboutDeveloperName = settings.value(QStringLiteral("about/developerName"),
-                                          QStringLiteral("Mr.Pc Gamer & Romulos")).toString().trimmed();
+                                          QStringLiteral("Mr.Pc Gamer")).toString().trimmed();
     if (m_aboutDeveloperName.isEmpty())
-        m_aboutDeveloperName = QStringLiteral("Mr.Pc Gamer & Romulos");
+        m_aboutDeveloperName = QStringLiteral("Mr.Pc Gamer");
     m_aboutTagline = settings.value(QStringLiteral("about/tagline"),
                                     QStringLiteral("BlueStacks tools · with contributor Nova")).toString().trimmed();
     // An explicitly saved empty subtitle hides it. Only an absent key uses
@@ -147,7 +144,7 @@ void SettingsManager::setAboutDeveloperName(const QString &name)
 {
     QString clean = name.trimmed().left(80);
     if (clean.isEmpty())
-        clean = QStringLiteral("Mr.Pc Gamer & Romulos");
+        clean = QStringLiteral("Mr.Pc Gamer");
     if (clean == m_aboutDeveloperName)
         return;
     m_aboutDeveloperName = clean;
