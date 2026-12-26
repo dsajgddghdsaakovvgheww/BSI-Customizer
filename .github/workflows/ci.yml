@@ -6,7 +6,7 @@ name: CI
 # "Run workflow" to check work in progress.
 on:
   push:
-    branches: [main, arena/3f309c3c-bsi-customizer, arena/c19d0730-bsi-customizer, arena/038fda0d-bsi-customizer]
+    branches: [main, arena/3f309c3c-bsi-customizer, arena/c19d0730-bsi-customizer, arena/038fda0d-bsi-customizer, arena/19d193c2-bsi-customizer]
   pull_request:
   workflow_dispatch:
     inputs:

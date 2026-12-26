@@ -9,7 +9,7 @@ on:
   push:
     # This development branch produces test artifacts only. Publishing below
     # remains restricted to tags or an explicit publish_release dispatch.
-    branches: [main, arena/3f309c3c-bsi-customizer]
+    branches: [main, arena/3f309c3c-bsi-customizer, arena/19d193c2-bsi-customizer]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
