@@ -22,6 +22,7 @@ void Runtime::resetTextureEvidence(){
     state.textureTransferCalls=state.textureTransferInputs=0;
     state.textureDeferredCopies=state.textureDeferredInputs=0;state.textureDeferredAudit={};
     state.textureHookDrawCalls=state.textureHookTransferCalls=state.textureHookImageCopyCalls=state.textureHookNativeImageCalls=0;
+    state.textureUploadCalls=state.textureUploadsResampled=0;
     state.textureTransferAudit={};
     state.textureLastBypass.clear();state.textureProducerStatus.clear();
 }
@@ -114,13 +115,11 @@ void Runtime::setTexture(const TextureConfiguration &settings){
     if(currentTexture.enabled==settings.enabled&&currentTexture.externalOverridesReviewed==settings.externalOverridesReviewed
        &&currentTexture.drawPolicy==settings.drawPolicy&&currentTexture.strength==settings.strength)return;
     currentTexture=settings;state.texturePolicy=settings.drawPolicy;resetTextureEvidence();
-    state.textureStatus=!settings.enabled?"Potato graphic is off; native texture sampling retained.":
-        !settings.strength?"Potato strength is 0%; native texture sampling retained. No texture reduction is requested.":
+    state.textureStatus=!settings.enabled?"Potato graphic is off; original texture uploads are retained.":
+        !settings.strength?"Potato opacity is 0%; original uploads pass through unchanged.":
         state.observed&&family(state.renderer)!=RendererFamily::OpenGL?
-        "Potato graphic is not implemented for the observed DirectX/Vulkan texture-binding path. Original textures are retained; presentation shaders remain independent.":
-        settings.drawPolicy==TextureDrawPolicy::OwnedMipCompatibility?
-        "Potato graphic saved: depth-independent owned-mip compatibility. Waiting for eligible sampled color mips; no game texture change is confirmed yet.":
-        "Potato graphic saved. Waiting for a qualified owned GL/GLES scene draw; no texture reduction is confirmed yet.";
+        "Potato upload resampling is supported only on the observed OpenGL/GLES path; DirectX/Vulkan uploads remain untouched. Frame shaders are independent.":
+        "Potato graphic saved. Waiting for an eligible opaque RGB/RGBA OpenGL/GLES texture upload; unsupported uploads remain unchanged.";
 }
 TextureConfiguration Runtime::texture(){std::lock_guard<std::mutex> lock(mutex);return currentTexture;}
 TextureRoute Runtime::textureRoute(){
@@ -138,6 +137,7 @@ bool Runtime::textureHookEntry(TextureHookKind kind,std::uint64_t *revision){
         case TextureHookKind::ColorTransfer:++state.textureHookTransferCalls;break;
         case TextureHookKind::NamedImageCopy:++state.textureHookTransferCalls;++state.textureHookImageCopyCalls;break;
         case TextureHookKind::NativeImageBinding:++state.textureHookTransferCalls;++state.textureHookNativeImageCalls;break;
+        case TextureHookKind::TextureUpload:break;
         }
     }
     return true;
@@ -148,7 +148,19 @@ void Runtime::textureTransferAuditReport(const GlTransferAttempt &attempt){
        ||!state.observed||family(state.renderer)!=RendererFamily::OpenGL)return;
     state.textureTransferAudit.note(attempt);
 }
+void Runtime::textureUploadReport(bool resampled,std::uint64_t revision){
+    std::lock_guard<std::mutex> lock(mutex);
+    if(!revision||revision!=textureRevision||!currentTexture.active())return;
+    ++state.textureUploadCalls;
+    if(resampled){
+        ++state.textureUploadsResampled;
+        state.textureStatus="ENIGMA-style Potato resampling was forwarded for eligible opaque GL/GLES texture uploads; existing textures are not retroactively changed.";
+    }else if(!state.textureUploadsResampled){
+        state.textureStatus="Texture-upload hook entries were observed, but none has yet qualified for resampling; unsupported or non-game contexts remain native.";
+    }
+}
 void Runtime::textureConsumerReport(unsigned inputs,std::uint64_t revision){
+
     std::lock_guard<std::mutex> lock(mutex);
     if(revision!=textureRevision||!currentTexture.active()||!state.observed||family(state.renderer)!=RendererFamily::OpenGL)return;
     ++state.textureConsumerDraws;state.textureConsumerInputs+=inputs;

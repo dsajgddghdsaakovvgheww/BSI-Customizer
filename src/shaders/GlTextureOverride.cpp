@@ -1,5 +1,6 @@
 #include "GlTextureOverride.h"
 #include "TextureReduction.h"
+#include "TextureUploadResampler.h"
 #include "GlTextureQuality.h"
 #include <algorithm>
 #include <array>
@@ -79,7 +80,8 @@ struct GlTextureOverride::Impl {
     GL_FUNCTION(void,BindSampler,(U,U))
     GL_FUNCTION(void,GenerateMipmap,(U))
 #undef GL_FUNCTION
-    bool ready=false,es=false,anisotropic=false,srgbDecode=false,minmax=false,protectedTextures=false;
+    bool ready=false,uploadReady=false,es=false,anisotropic=false,srgbDecode=false,minmax=false,protectedTextures=false;
+    bool protectedContext=false,unpackBufferSupported=false,unpackRowsSupported=false,unpackImagesSupported=false;
     // Chain generation. generateAvailable is qualified from the API version or
     // the FBO extension below; it is never inferred from a resolver pointer,
     // because a resolver may return a stub for a symbol that does not exist.
@@ -278,6 +280,59 @@ struct GlTextureOverride::Impl {
 };
 GlTextureOverride::GlTextureOverride():impl(std::make_unique<Impl>()){}
 GlTextureOverride::~GlTextureOverride()=default;
+bool GlTextureOverride::initializeUpload(ResolveGl resolve,void *user,std::string *error,bool externalProtectionPossible){
+    auto &g=*impl;if(g.uploadReady)return true;
+    const auto fail=[&](const char *message){if(error)*error=message;return false;};
+    if(!resolve)return fail("Texture upload resampling needs a current GL context.");
+    g.GetString=reinterpret_cast<Impl::GetStringType>(resolve("glGetString",user));
+    g.GetIntegerv=reinterpret_cast<Impl::GetIntegervType>(resolve("glGetIntegerv",user));
+    g.GetTexParameteriv=reinterpret_cast<Impl::GetTexParameterivType>(resolve("glGetTexParameteriv",user));
+    if(!g.GetString||!g.GetIntegerv||!g.GetTexParameteriv)
+        return fail("Texture upload resampling is missing required GL state queries.");
+    const auto *raw=g.GetString(0x1f02);if(!raw)return fail("GL version could not be identified for texture uploads.");
+    const std::string version(reinterpret_cast<const char*>(raw));
+    g.es=version.find("OpenGL ES")!=std::string::npos;
+    int major=0,minor=0;const auto first=version.find_first_of("0123456789");
+    if(first==std::string::npos||std::sscanf(version.c_str()+first,"%d.%d",&major,&minor)!=2||major<1)
+        return fail("GL upload version could not be qualified.");
+    g.GetStringi=reinterpret_cast<Impl::GetStringiType>(resolve("glGetStringi",user));
+    const bool indexed=major>=3&&g.GetStringi;
+    const auto hasExtension=[&](const char *name){
+        if(major>=3&&!indexed)return false; // never query legacy GL_EXTENSIONS in a core context
+        if(indexed){
+            g.GetIntegerv(0x821d,&g.extensionCount);
+            if(g.extensionCount<0||g.extensionCount>4096)return false;
+            for(I i=0;i<g.extensionCount;++i){const auto *value=g.GetStringi(0x1f03,U(i));
+                if(!value)return false;
+                if(std::strcmp(reinterpret_cast<const char*>(value),name)==0)return true;
+            }
+            return false;
+        }
+        const auto *list=g.GetString(0x1f03);
+        if(!list)return false;
+        const std::string extensions(reinterpret_cast<const char*>(list));
+        const std::string token(name);std::size_t at=0;
+        while((at=extensions.find(token,at))!=std::string::npos){
+            const bool left=at==0||extensions[at-1]==' ';
+            const auto end=at+token.size();const bool right=end==extensions.size()||extensions[end]==' ';
+            if(left&&right)return true;
+            at=end;
+        }
+        return false;
+    };
+    g.protectedTextures=hasExtension("GL_EXT_protected_textures");
+    // The caller has already proved the current EGL context/surface unprotected.
+    // If GL exposes protected texture objects, inspect the context and bound
+    // object too; otherwise this API has no texture-level protection facility.
+    if(g.protectedTextures&&major>=3){I flags=0;g.GetIntegerv(0x821e,&flags);g.protectedContext=(flags&0x10)!=0;}
+    (void)externalProtectionPossible;
+    const bool desktopUnpackRows=!g.es&&(major>1||(major==1&&minor>=2)||hasExtension("GL_EXT_unpack_subimage"));
+    g.unpackRowsSupported=desktopUnpackRows||(g.es&&(major>=3||hasExtension("GL_EXT_unpack_subimage")));
+    g.unpackImagesSupported=(!g.es&&(major>1||(major==1&&minor>=2)))||(g.es&&major>=3);
+    g.unpackBufferSupported=(g.es&&major>=3)||(!g.es&&(major>2||(major==2&&minor>=1)
+        ||hasExtension("GL_ARB_pixel_buffer_object")||hasExtension("GL_EXT_pixel_buffer_object")));
+    g.uploadReady=true;return true;
+}
 bool GlTextureOverride::initialize(ResolveGl resolve,void *user,std::string *error,bool externalProtectionPossible){
     auto &g=*impl;
     if(g.ready)return true;
@@ -478,6 +533,39 @@ bool GlTextureOverride::textureBinding(GlTextureBinding *out,bool requireColorIm
         if(w<1||h<1||w>16384||h>16384||!colorFormat(format))return false;
     }
     *out={U(active-I(texture0)),U(texture)};return true;
+}
+bool GlTextureOverride::resampleUpload(unsigned target,int level,int width,int height,unsigned format,unsigned type,
+                                       const void *pixels,int opacity,std::vector<unsigned char> *output){
+    if(!output)return false;
+    output->clear();auto &g=*impl;
+    if(!g.uploadReady||g.protectedContext||target!=0x0de1||!pixels||type!=0x1401||level<0||level>12
+       ||width<64||height<64||width>2048||height>2048||opacity<1||opacity>100)return false;
+    I boundTexture=0;g.GetIntegerv(0x8069,&boundTexture);if(boundTexture<=0)return false;
+    if(g.protectedTextures){I protectedImage=1;g.GetTexParameteriv(target,0x8bfa,&protectedImage);if(protectedImage)return false;}
+    const int bpp=(format==0x1907||format==0x80e0)?3:(format==0x1908||format==0x80e1)?4:0;
+    if(!bpp)return false;
+    // PBO pointers are offsets, never client memory. Query only when the API
+    // actually supports pixel unpack buffers (older GLES does not).
+    if(g.unpackBufferSupported){I pbo=0;g.GetIntegerv(0x88ef,&pbo);if(pbo)return false;}
+    I rowLength=0,skipRows=0,skipPixels=0,alignment=4,skipImages=0,imageHeight=0;
+    g.GetIntegerv(0x0cf5,&alignment);
+    if(g.unpackRowsSupported){
+        g.GetIntegerv(0x0cf2,&rowLength);g.GetIntegerv(0x0cf3,&skipRows);g.GetIntegerv(0x0cf4,&skipPixels);
+    }
+    if(g.unpackImagesSupported){g.GetIntegerv(0x806d,&skipImages);g.GetIntegerv(0x806e,&imageHeight);}
+    if(rowLength||skipRows||skipPixels||skipImages||imageHeight
+       ||(alignment!=1&&alignment!=2&&alignment!=4&&alignment!=8))return false;
+    if(!g.es){I swapBytes=0,lsbFirst=0;g.GetIntegerv(0x0cf0,&swapBytes);g.GetIntegerv(0x0cf1,&lsbFirst);
+        if(swapBytes||lsbFirst)return false;}
+    const int rowStride=(width*bpp+alignment-1)&~(alignment-1);
+    // Avoid changing transparent/UI images by checking the actual incoming
+    // client bytes; do not infer alpha from stale destination texture contents.
+    if(bpp==4){
+        const auto *bytes=static_cast<const unsigned char*>(pixels);
+        for(int y=0;y<height;++y){const auto *row=bytes+std::size_t(y)*std::size_t(rowStride);
+            for(int x=0;x<width;++x)if(row[std::size_t(x)*4+3]!=255)return false;}
+    }
+    return resampleTextureUpload(static_cast<const std::uint8_t*>(pixels),width,height,bpp,rowStride,opacity,output);
 }
 bool GlTextureOverride::transfer(const GlColorTransfer &call,GlTextureUsage *out,GlTransferDescriptor *failure){
     const auto stage=[&](GlTransferDescriptor value){if(failure)*failure=value;};
@@ -716,26 +804,37 @@ unsigned GlTextureOverride::begin(TextureQuality mode,bool reviewed,U primitive,
                 genSampling.comparison=current.compare!=0;genSampling.anisotropic=current.anisotropy>1;
                 genSampling.customReduction=g.minmax&&current.reduction!=0x9367;
                 // Target check, and it is not a formality. glGenerateMipmap only
-                // processes ordinary texture targets (2D / 3D / cube / array); it
-                // is INVALID_OPERATION on a GL_TEXTURE_EXTERNAL_OES or
+                // processes ordinary texture targets (2D / 3D / cube / array);
+                // it is INVALID_OPERATION on a GL_TEXTURE_EXTERNAL_OES or
                 // GL_TEXTURE_RECTANGLE texture. An EGLImage-backed compositor
-                // input is exactly that: one level by construction, so a one-level
-                // texture there is a permanent state, not something a call fixes.
-                //
-                // The target is already KNOWN here, and no extra query is needed.
-                // This texture was discovered through GL_TEXTURE_BINDING_2D (0x8069)
-                // on the active unit, and 0x8069 returns the name bound to the 2D
-                // target only. An EXTERNAL_OES or RECTANGLE object is a different
-                // target and therefore a different object name, so it can never be
-                // the texture this branch is holding.
-                //
-                // Probing TEXTURE_BINDING_RECTANGLE (0x84f6) or
-                // TEXTURE_BINDING_EXTERNAL_OES (0x8d67) to re-learn that was wrong
-                // twice over: 0x8d67 is undefined in desktop core and 0x84f6 is
-                // undefined on GLES, so one of the two raised GL_INVALID_ENUM into
-                // the application's error queue on every one-level texture, which
-                // is the environment's queue, not ours. The fixtures caught it.
-                if(g.GenerateMipmap&&g.generateAvailable&&gen.singleLevelVerified){
+                // input is exactly that: it has one level by construction, so a
+                // one-level texture on those targets is a permanent state, not
+                // something a call can fix. Attempting it would emit an error into
+                // the application's queue and change nothing.
+                // 0x8069 (TEXTURE_BINDING_2D) returns the NAME bound to that
+                // target, not a target enum, so "is this a general target" is
+                // answered by comparing names: if the texture is the one bound to
+                // an EXTERNAL_OES or RECTANGLE target, generation is illegal on it.
+                // Querying an enum the current API does not define is itself an
+                // error: GL_TEXTURE_RECTANGLE does not exist on GLES, and
+                // GL_TEXTURE_EXTERNAL_OES does not exist in desktop core. Asking
+                // for both unconditionally pushed GL_INVALID_ENUM into the
+                // application's error queue on every inspected texture. So ask
+                // each API only for what it actually defines, and only when the
+                // extension that introduces it is present.
+                I externalBinding=0,rectangleBinding=0;
+                bool isExternal=false,isRectangle=false;
+                if(g.es){
+                    if(g.extension("GL_OES_EGL_image_external")||g.extension("GL_OES_EGL_image_external_essl3")){
+                        g.GetIntegerv(0x8d67,&externalBinding); // TEXTURE_BINDING_EXTERNAL_OES
+                        isExternal=externalBinding==I(texture);
+                    }
+                }else{
+                    g.GetIntegerv(0x84f6,&rectangleBinding);     // TEXTURE_BINDING_RECTANGLE, core GL3
+                    isRectangle=rectangleBinding==I(texture);
+                }
+                const bool generalTarget=!isExternal&&!isRectangle;
+                if(g.GenerateMipmap&&g.generateAvailable&&generalTarget&&gen.singleLevelVerified){
                     const auto generated=planMipmapGeneration(mode,gen,genSampling,strength);
                     if(generated.decision==TextureReductionDecision::GeneratedInPlace&&!g.generationFresh(U(texture),mode,strength)){
                         // The texture is ALREADY bound to this unit - it was read

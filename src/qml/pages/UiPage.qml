@@ -17,6 +17,11 @@ Item {
     // generic tweak list below
     property var cleanTweak: ({ id: "clean-player-ui", supported: false, applied: false,
                                 needsUpdate: false, label: "", detail: "", state: "" })
+    // Device presets get their own prominent card instead of being buried in
+    // the structural player-layout list.
+    property var phoneTweak: ({ id: "phone-profile-presets", supported: false, applied: false,
+                                needsUpdate: false, label: qsTr("Extra phones in the stock Phone dropdown"),
+                                detail: "", state: qsTr("Select HD-Player.exe, then click Load player UI to check support.") })
     // Settings -> About editors
     property var about: ({ supported: false, applied: false, detail: "", text: "",
                            links: [], showSections: true, sectionsHidden: false,
@@ -156,9 +161,12 @@ Item {
         const list = backend.layoutTweaks();
         const rest = [];
         let clean = null;
+        let phone = null;
         for (let i = 0; i < list.length; i++) {
             if (list[i].id === "clean-player-ui")
                 clean = list[i];
+            else if (list[i].id === "phone-profile-presets")
+                phone = list[i];
             else
                 rest.push(list[i]);
         }
@@ -167,6 +175,10 @@ Item {
                                       needsUpdate: false,
                                       label: qsTr("Clean player UI (one click)"), detail: "",
                                       state: qsTr("Select the HD-Player.exe path first.") });
+        page.phoneTweak = phone || ({ id: "phone-profile-presets", supported: false, applied: false,
+                                      needsUpdate: false,
+                                      label: qsTr("Extra phones in the stock Phone dropdown"), detail: "",
+                                      state: qsTr("Select HD-Player.exe, then click Load player UI to check support.") });
     }
 
     property string lastProfileAbout: JSON.stringify((backend.customizationProfile || {}).about || {})
@@ -458,6 +470,9 @@ Item {
         function onExePathChanged() {
             page.inspectionStale = true;
             page.layoutTweaks = []; page.buttonRows = []; page.buttonOrderReady = false;
+            page.phoneTweak = ({ id: "phone-profile-presets", supported: false, applied: false,
+                                 needsUpdate: false, label: qsTr("Extra phones in the stock Phone dropdown"),
+                                 detail: "", state: qsTr("Select HD-Player.exe, then click Load player UI to check support.") });
             page.aboutLinks = []; page.about = {supported:false,applied:false,detail:qsTr("Load the selected player UI to inspect it.")};
             page.appearanceRows = [];
             page.appearancePlan = ({});
@@ -578,6 +593,76 @@ Item {
                     Layout.fillWidth: true
                     onNotify: (message) => page.notify(message)
                     onPrepareSettingsPanel: page.currentSection = 4
+                }
+
+                // ---------------- Phone device-profile choices ----------------
+                Card {
+                    objectName: "phoneProfilePresetsCard"
+                    visible: page.currentSection === 0
+                    Layout.fillWidth: true
+                    pad: 14
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 8
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 3
+                                Text {
+                                    text: qsTr("Extra phones in the stock Phone dropdown")
+                                    color: Theme.text
+                                    font.pixelSize: 15
+                                    font.weight: Font.Bold
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    text: qsTr("Add extra Android device choices to BlueStacks’ existing Settings → Phone dropdown. "
+                                               + "This does not select a device or change FPS settings. After applying, restart BlueStacks, "
+                                               + "choose a profile in Phone settings, then use its native Save changes button.")
+                                    color: Theme.textDim
+                                    font.pixelSize: 11
+                                }
+                            }
+
+                            ActionButton {
+                                objectName: "phoneProfilePresetsAction"
+                                Layout.alignment: Qt.AlignTop
+                                accent: !page.phoneTweak.applied
+                                implicitHeight: 30
+                                enabled: !!page.phoneTweak.supported
+                                text: !page.phoneTweak.supported
+                                      ? qsTr("Load player UI first")
+                                      : (page.phoneTweak.applied ? qsTr("Restore choices") : qsTr("Add phone choices"))
+                                onClicked: {
+                                    const target = !page.phoneTweak.applied;
+                                    const result = backend.applyLayoutTweak("phone-profile-presets", target);
+                                    page.refreshLayout();
+                                    if (result && result.msg)
+                                        page.notify(result.msg);
+                                }
+                            }
+                        }
+
+                        Text {
+                            objectName: "phoneProfilePresetsStatus"
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: page.phoneTweak.supported
+                                  ? (page.phoneTweak.state || page.phoneTweak.detail)
+                                  : (page.phoneTweak.state || page.phoneTweak.detail
+                                     || qsTr("Select HD-Player.exe, then click Load player UI to check support."))
+                            color: !page.phoneTweak.supported ? Theme.warn
+                                   : (page.phoneTweak.applied ? Theme.green : Theme.textDim)
+                            font.pixelSize: 11
+                            font.weight: Font.DemiBold
+                        }
+                    }
                 }
 
                 // ---------------- one-click clean-up ----------------
