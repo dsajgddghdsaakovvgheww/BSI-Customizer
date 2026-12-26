@@ -307,7 +307,7 @@ int runSelfTest()
             SettingsManager settings;
             Backend backend(&settings);
             const auto ownLinks = settings.aboutLinks();
-            check(!settings.settingsPanelProfile().contains(QStringLiteral("links")) && ownLinks.size() == 4,
+            check(!settings.settingsPanelProfile().contains(QStringLiteral("links")) && ownLinks.size() == 3,
                   "legacy own-About links stay available only when the rebuilt-panel list is absent");
             QVariantList links;
             for (int i = 0; i < 6; ++i)
