@@ -6,10 +6,13 @@ shipped as a drop-in next to the game executable.
 
 ```
 texture-potato-fix/
-└── potato_graphics.cpp        the whole proxy: 359 exports, hooks, config, hotkey
+├── potato_graphics.cpp        the whole proxy: 359 exports, hooks, config, hotkey
+├── build.sh                   MinGW-w64 build (falls back to zig's bundled MinGW)
+└── opengl32.dll               the built x64 proxy, 360 exports, 488 KB
 ```
 
-Build: `.github/workflows/potato-dll.yml` (artifact `opengl32-potato-<run>`).
+Build: `./build.sh` here, or `.github/workflows/potato-dll.yml` in CI
+(artifact `opengl32-potato-<run>`).
 
 ## What it does
 
@@ -70,6 +73,22 @@ x86_64-w64-mingw32-g++ -std=c++17 -O2 -D_WIN32_WINNT=0x0601 \
 
 `-static` matters: the player machine has no MinGW runtime DLLs, so libstdc++
 and libgcc are linked in.
+
+`./build.sh` does exactly that, and falls back to **zig** when no MinGW is
+installed (`pip install ziglang`, no toolchain install needed):
+
+```bash
+./build.sh              # writes opengl32.dll next to the source
+./build.sh /tmp/x.dll   # or anywhere else
+```
+
+It then reads the PE export table back and fails if `wglSwapBuffers`, the WGL
+context calls or the main `gl*` surface is missing. The committed
+`opengl32.dll` was produced this way: 360 exports, machine `0x8664`.
+
+> The GitHub workflow is the same build, but Actions on this account is
+> currently refusing to start jobs (`recent account payments have failed or your
+> spending limit needs to be increased`), so the DLL here was built with zig.
 
 CI does the same on `ubuntu-24.04` and checks the resulting PE export table
 contains `wglSwapBuffers`, the WGL context calls, and a sample of the `gl*`
