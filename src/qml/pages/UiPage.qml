@@ -2224,7 +2224,7 @@ Item {
                                     id: panelDeveloperField
                                     Layout.fillWidth: true
                                     text: settings.aboutDeveloperName
-                                    placeholderText: qsTr("Mr.Pc Gamer & Romulos")
+                                    placeholderText: qsTr("Mr.Pc Gamer")
                                     onEditingFinished: page.savePanelIdentity()
                                 }
                             }

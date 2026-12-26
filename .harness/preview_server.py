@@ -129,7 +129,7 @@ QtObject {
 SETTINGS = '''
 import QtQuick
 QtObject {
-    property string aboutDeveloperName: "Mr.Pc Gamer & Romulos"
+    property string aboutDeveloperName: "Mr.Pc Gamer"
     property string aboutTagline: "BlueStacks tools · with contributor Nova"
     property var aboutLinks: []
     property var settingsPanelProfile: ({ tabIcons: {}, hiddenTabs: [] })

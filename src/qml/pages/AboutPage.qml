@@ -80,13 +80,12 @@ Item {
     }
 
     function resetProfile() {
-        settings.aboutDeveloperName = qsTr("Mr.Pc Gamer & Romulos");
+        settings.aboutDeveloperName = qsTr("Mr.Pc Gamer");
         settings.aboutTagline = qsTr("BlueStacks tools · with contributor Nova");
         settings.aboutLinks = [
             { kind: "github", title: qsTr("Open-source project"), url: "https://github.com/MrPcGamerYT/BSI-Customizer" },
             { kind: "discord", title: qsTr("Community Discord"), url: "https://discord.gg/5qkKPRZkWa" },
             { kind: "youtube", title: qsTr("Mr.Pc Gamer on YouTube"), url: "https://www.youtube.com/@MR.PC_GAMER_YT?sub_confirmation=1" },
-            { kind: "youtube", title: qsTr("Romulos on YouTube"), url: "https://www.youtube.com/@Romulus_FF?sub_confirmation=1" }
         ];
         page.draftLinks = [];
         page.editingProfile = false;
