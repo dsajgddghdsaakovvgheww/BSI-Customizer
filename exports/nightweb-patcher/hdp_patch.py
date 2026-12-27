@@ -3,14 +3,19 @@
 
 Scope: only the resources listed in TARGETS, for the build whose SHA-256 is in
 EXPECTED_SHA256. Each replacement must fit in the zlib slot of the original
-resource; the EXE never grows and the original file is never modified.
+resource; the EXE never grows.
 
 Commands:
   scan     <exe>                     list targets and their slot sizes
-  backup   <exe>                     make a verified backup next to the EXE
-  patch    <exe> <replacements_dir>  write <exe-stem>.patched.exe and verify it
+  backup   <exe>                     make one verified backup next to the EXE
+  apply    <exe> <replacements_dir>  patch the EXE IN PLACE (one backup kept)
   restore  <backup> <exe>            copy a verified backup back over the EXE
+
+`apply` makes a backup only if none exists yet. If a backup already exists it
+is reused, so you never end up with more than one backup from this tool.
+Close the player before running `apply`, or Windows will refuse the write.
 """
+import glob
 import hashlib
 import os
 import shutil
@@ -42,10 +47,11 @@ def sha256_file(path):
 def slot_length(data, off):
     """Compressed length of the zlib stream at off (its own end, not the header)."""
     d = zlib.decompressobj()
-    d.decompress(data[off:off + 4000000])
+    window = data[off:off + 4000000]
+    d.decompress(window)
     if not d.eof:
         raise ValueError("zlib stream at %d did not end" % off)
-    return (min(4000000, len(data) - off)) - len(d.unused_data)
+    return len(window) - len(d.unused_data)
 
 
 def check_pe(data):
@@ -56,18 +62,11 @@ def check_pe(data):
         raise ValueError("PE signature missing")
 
 
-def cmd_scan(exe):
-    data = open(exe, "rb").read()
-    check_pe(data)
-    print("sha256", sha256_file(exe), "(expected)" if sha256_file(exe) == EXPECTED_SHA256 else "(DIFFERENT build)")
-    for name, (off, size) in TARGETS.items():
-        hdr = struct.unpack(">I", data[off - 4:off])[0]
-        slot = slot_length(data, off)
-        ok = "ok" if hdr == size else "HEADER MISMATCH"
-        print("%-26s off=%d decoded=%d slot=%d %s" % (name, off, size, slot, ok))
+def existing_backups(exe):
+    return sorted(glob.glob(exe + ".bak-*"))
 
 
-def cmd_backup(exe):
+def make_backup(exe):
     stamp = time.strftime("%Y%m%d-%H%M%S")
     target = "%s.bak-%s" % (exe, stamp)
     if os.path.exists(target):
@@ -76,23 +75,11 @@ def cmd_backup(exe):
     if sha256_file(target) != sha256_file(exe):
         os.remove(target)
         raise SystemExit("backup does not match original; removed")
-    print("backup:", target)
     return target
 
 
-def cmd_restore(backup, exe):
-    if sha256_file(backup) == "":
-        raise SystemExit("backup unreadable")
-    shutil.copy2(backup, exe)
-    if sha256_file(exe) != sha256_file(backup):
-        raise SystemExit("restore verification failed")
-    print("restored", exe)
-
-
-def cmd_patch(exe, rep_dir):
-    if sha256_file(exe) != EXPECTED_SHA256:
-        raise SystemExit("EXE is not the expected build; refusing to patch")
-    data = bytearray(open(exe, "rb").read())
+def build_patched(data, rep_dir):
+    """Return (patched bytes, list of replaced names). Raises on any problem."""
     check_pe(data)
     plan = []
     for name, (off, size) in TARGETS.items():
@@ -102,37 +89,86 @@ def cmd_patch(exe, rep_dir):
             continue
         new = open(src, "rb").read()
         packed = zlib.compress(new, 9)
-        slot = slot_length(bytes(data), off)
+        slot = slot_length(data, off)
         if len(packed) > slot:
             raise SystemExit("%s does not fit its slot (%d > %d); no growth allowed" % (name, len(packed), slot))
         plan.append((name, off, len(new), packed, slot, new))
+    if not plan:
+        raise SystemExit("no replacement files found in " + rep_dir)
 
     out = bytearray(data)
     for name, off, newsize, packed, slot, _ in plan:
         out[off - 4:off] = struct.pack(">I", newsize)
         out[off:off + slot] = packed + b"\0" * (slot - len(packed))
 
-    base, ext = os.path.splitext(exe)
-    patched = base + ".patched" + ext
-    tmp = patched + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(out)
-    # Verify the copy before it is accepted.
-    check = open(tmp, "rb").read()
+    check = bytes(out)
     check_pe(check)
     for name, off, newsize, packed, slot, new in plan:
         if struct.unpack(">I", check[off - 4:off])[0] != newsize:
-            os.remove(tmp)
             raise SystemExit("header check failed for " + name)
-        d = zlib.decompressobj()
-        if d.decompress(check[off:off + slot]) != new:
-            os.remove(tmp)
+        if zlib.decompressobj().decompress(check[off:off + slot]) != new:
             raise SystemExit("content check failed for " + name)
-    os.replace(tmp, patched)
-    print("patched copy:", patched)
-    for name, *_ in plan:
-        print("  replaced", name)
-    print("original untouched; Authenticode signature will NOT validate on the copy")
+    return check, [p[0] for p in plan]
+
+
+def cmd_scan(exe):
+    data = open(exe, "rb").read()
+    check_pe(data)
+    actual = sha256_file(exe)
+    print("sha256", actual, "(expected)" if actual == EXPECTED_SHA256 else "(DIFFERENT build)")
+    for name, (off, size) in TARGETS.items():
+        hdr = struct.unpack(">I", data[off - 4:off])[0]
+        slot = slot_length(data, off)
+        ok = "ok" if hdr == size else "HEADER MISMATCH"
+        print("%-26s off=%d decoded=%d slot=%d %s" % (name, off, size, slot, ok))
+
+
+def cmd_backup(exe):
+    target = make_backup(exe)
+    print("backup:", target)
+
+
+def cmd_apply(exe, rep_dir):
+    if sha256_file(exe) != EXPECTED_SHA256:
+        raise SystemExit("EXE is not the expected build; refusing to patch")
+    data = open(exe, "rb").read()
+    patched, names = build_patched(data, rep_dir)
+
+    backups = existing_backups(exe)
+    if backups:
+        print("using existing backup:", backups[-1])
+    else:
+        print("backup:", make_backup(exe))
+
+    tmp = exe + ".writing"
+    with open(tmp, "wb") as f:
+        f.write(patched)
+    if sha256_file(tmp) != sha256_file_bytes(patched):
+        os.remove(tmp)
+        raise SystemExit("temp file did not verify; EXE not changed")
+    try:
+        os.replace(tmp, exe)
+    except OSError as err:
+        os.remove(tmp)
+        raise SystemExit("could not write the EXE (is the player still running?): %s" % err)
+
+    if sha256_file(exe) != sha256_file_bytes(patched):
+        raise SystemExit("EXE read-back did not verify; restore the backup")
+    print("patched in place:", exe)
+    for n in names:
+        print("  replaced", n)
+    print("NOTE: the signature no longer validates; the player may ask to repair or update.")
+
+
+def sha256_file_bytes(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def cmd_restore(backup, exe):
+    shutil.copy2(backup, exe)
+    if sha256_file(exe) != sha256_file(backup):
+        raise SystemExit("restore verification failed")
+    print("restored", exe)
 
 
 if __name__ == "__main__":
@@ -144,9 +180,9 @@ if __name__ == "__main__":
         cmd_scan(args[0])
     elif cmd == "backup":
         cmd_backup(args[0])
-    elif cmd == "patch":
-        cmd_patch(args[0], args[1])
-    elif cmd == "restore":
+    elif cmd == "apply" and len(args) == 2:
+        cmd_apply(args[0], args[1])
+    elif cmd == "restore" and len(args) == 2:
         cmd_restore(args[0], args[1])
     else:
         print(__doc__)
