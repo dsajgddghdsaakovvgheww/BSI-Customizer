@@ -112,6 +112,8 @@ qt_add_executable(BSICustomizer
     src/core/EmbeddedResources.cpp
     src/core/ExtrasPatcher.h
     src/core/ExtrasPatcher.cpp
+    src/core/NightwebReplace.h
+    src/core/NightwebReplace.cpp
     src/core/TitlebarDetails.h
     src/core/TitlebarDetails.cpp
     src/core/QmlText.h
